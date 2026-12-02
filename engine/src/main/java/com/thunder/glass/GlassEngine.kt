@@ -1,6 +1,7 @@
 package com.thunder.glass
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -297,7 +298,11 @@ object GlassEngine {
             } else {
                 0
             }
-            ViewGlassParams(s.blurRadiusPx, s.style, dim = Color.argb(veil, 255, 255, 255))
+            // light mode: white frost, night mode: dark frost
+            val night = (view.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            val veilColor = if (night) Color.argb(veil, 18, 18, 22) else Color.argb(veil, 255, 255, 255)
+            ViewGlassParams(s.blurRadiusPx, s.style, dim = veilColor)
         } else {
             ViewGlassParams(0f, LiquidGlassStyle(rim = 0f, reflection = 0f), rimOnly = true)
         }

@@ -416,9 +416,11 @@ object GlassConfig {
         keyboardAccentTint = percent(PrefKeys.KEYBOARD_ACCENT_TINT, PrefKeys.DEFAULT_KEYBOARD_ACCENT_TINT)
     }
 
+    private const val MAX_BLUR_DP = 40f
+
     private fun styleOf(blurDp: Float, refraction: Float, reflection: Float, rim: Float, shadow: Float) =
         SurfaceStyle(
-            blurRadiusPx = blurDp * density(),
+            blurRadiusPx = blurDp.coerceIn(0f, MAX_BLUR_DP) * density(),
             style = LiquidGlassStyle(
                 refraction = refraction / 100f,
                 reflection = reflection / 100f,
