@@ -15,6 +15,7 @@ internal object PrefDefaults {
         "background_dim" to 40f,
         "background_blur" to 40f,
         "notification_tint" to 55f,
+        "dock_tint" to 15f,
         "notification_footer_tint" to 30f,
         "heads_up_tint" to 55f,
         "lockscreen_notification_tint" to 55f,

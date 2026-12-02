@@ -3,6 +3,7 @@ package com.thunder.glass
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
@@ -290,7 +291,13 @@ object GlassEngine {
     private fun paramsFor(view: View, surface: String): ViewGlassParams {
         val s = GlassConfig.surface(surface)
         return if (GlassConfig.active(surface)) {
-            ViewGlassParams(s.blurRadiusPx, s.style)
+            // frost: a white veil over the blurred backdrop, "<surface>_tint" percent (dock only for now)
+            val veil = if (surface == PrefKeys.DOCK) {
+                (GlassConfig.tint("dock_tint") * 255f).toInt().coerceIn(0, 255)
+            } else {
+                0
+            }
+            ViewGlassParams(s.blurRadiusPx, s.style, dim = Color.argb(veil, 255, 255, 255))
         } else {
             ViewGlassParams(0f, LiquidGlassStyle(rim = 0f, reflection = 0f), rimOnly = true)
         }
