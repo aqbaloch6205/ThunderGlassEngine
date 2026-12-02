@@ -129,6 +129,7 @@ object GlassConfig {
     var activeSliderTint = PrefKeys.DEFAULT_ACTIVE_SLIDER_TINT / 100f
         private set
     var buttons = PrefKeys.DEFAULT_MODULE
+    var underlay = true
         private set
     var buttonTint = PrefKeys.DEFAULT_BUTTON_TINT / 100f
         private set
@@ -394,6 +395,7 @@ object GlassConfig {
         dialogs = ModulePrefs.boolean(PrefKeys.DIALOGS, PrefKeys.DEFAULT_MODULE)
         dock = ModulePrefs.boolean(PrefKeys.DOCK, PrefKeys.DEFAULT_MODULE)
         popup = ModulePrefs.boolean(PrefKeys.POPUP, PrefKeys.DEFAULT_MODULE)
+        underlay = ModulePrefs.boolean("underlay", true)
         dialogTint = percent(PrefKeys.DIALOG_TINT, PrefKeys.DEFAULT_DIALOG_TINT)
         dialogButtonTint = percent(PrefKeys.DIALOG_BUTTON_TINT, PrefKeys.DEFAULT_DIALOG_BUTTON_TINT)
         dialogAccentTint = percent(PrefKeys.DIALOG_ACCENT_TINT, PrefKeys.DEFAULT_DIALOG_ACCENT_TINT)

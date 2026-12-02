@@ -20,6 +20,7 @@ object BackdropCapture {
     private const val CLIENT_TAG = "BackdropCapture.client"
     private const val MIN_FRAME_INTERVAL_MS = 4L
     private const val CAPTURE_MARGIN = 96
+    private const val MAX_CAPTURE_MARGIN = 700
     private const val MIN_SCALE = 0.25f
     private const val MAX_SCALE = 0.75f
     private const val CAPTURE_TIMEOUT_MS = 1000L
@@ -163,7 +164,10 @@ object BackdropCapture {
             frameIntervalMs = (1000f / refreshRate).toLong().coerceAtLeast(MIN_FRAME_INTERVAL_MS)
         }
         if (crop.isEmpty) return
-        crop.inset(-CAPTURE_MARGIN, -CAPTURE_MARGIN)
+        // A big blur needs real pixels around the glass; with a fixed margin the blur reaches the crop edge
+        // and CLAMPs, so a larger radius would stop looking blurrier. Grow the margin with the blur.
+        val margin = maxOf(CAPTURE_MARGIN, (blurRadius * 2f).toInt()).coerceAtMost(MAX_CAPTURE_MARGIN)
+        crop.inset(-margin, -margin)
         if (crop.left < 0) crop.left = 0
         if (crop.top < 0) crop.top = 0
 
