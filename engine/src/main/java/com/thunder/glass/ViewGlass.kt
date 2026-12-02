@@ -293,6 +293,7 @@ object ViewGlass : BackdropClient {
         val mode = underlayMode()
         val preBlur = mode == 2
         val underlay = if (mode == 0) null else glassView?.let { underlayFor(it, frame, blurRadius, preBlur) }
+        logBlur(glassView, mode, blurRadius, frame, underlay != null)
         if (underlay != null) {
             return renderer.drawShared(
                 canvas,
@@ -357,6 +358,26 @@ object ViewGlass : BackdropClient {
             screenScaleX,
             screenScaleY,
             join
+        )
+    }
+
+    private var lastBlurLogAt = 0L
+
+    // DEBUG: one line per second per process. logcat -s ThunderGlassBlur
+    private fun logBlur(view: View?, mode: Int, blurRadius: Float, frame: BackdropFrame, underlay: Boolean) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastBlurLogAt < 1000L) return
+        lastBlurLogAt = now
+        val branch = when {
+            underlay -> if (mode == 2) "underlay-preblur" else "underlay-inglass"
+            frame.blurred != null && frame.blurRadius == blurRadius -> "direct(frame.blurred)"
+            else -> "shared(backdropFor)"
+        }
+        android.util.Log.i(
+            "ThunderGlassBlur",
+            "view=${view?.javaClass?.simpleName} mode=$mode blurPx=$blurRadius scaleHint=$scaleHint " +
+                "frame.scale=${frame.scale} frame.blurPx=${frame.blurRadius} " +
+                "effectivePx=${blurRadius * frame.scale} branch=$branch"
         )
     }
 
