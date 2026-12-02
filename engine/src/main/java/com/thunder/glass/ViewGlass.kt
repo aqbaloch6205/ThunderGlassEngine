@@ -241,7 +241,8 @@ object ViewGlass : BackdropClient {
             bottomExtend,
             scaleX,
             scaleY,
-            join
+            join,
+            view
         )
         canvas.restore()
         return drawn
@@ -266,10 +267,36 @@ object ViewGlass : BackdropClient {
         bottomExtend: Float = 0f,
         screenScaleX: Float = 1f,
         screenScaleY: Float = 1f,
-        join: GlassJoin? = null
+        join: GlassJoin? = null,
+        glassView: View? = null
     ): Boolean {
         blurHint = blurRadius
         scaleHint = (SCALE_BLUR_PX / blurRadius.coerceAtLeast(1f)).coerceIn(0.25f, 0.75f)
+
+        // App windows (launcher...) are cut out of the capture, so what lies behind the glass inside
+        // the same window (icons, pages) is composed back in from the views drawn before the glass.
+        val underlay = glassView?.let { underlayFor(it, frame, blurRadius) }
+        if (underlay != null) {
+            return renderer.drawShared(
+                canvas,
+                path,
+                frame,
+                underlay,
+                screenLeft,
+                screenTop,
+                width,
+                height,
+                radii,
+                tint,
+                style,
+                alpha,
+                topExtend,
+                bottomExtend,
+                screenScaleX,
+                screenScaleY,
+                join
+            )
+        }
 
         val blurred = frame.blurred
         if (blurred != null && frame.blurRadius == blurRadius) {
@@ -313,6 +340,78 @@ object ViewGlass : BackdropClient {
             screenScaleY,
             join
         )
+    }
+
+    private class Underlay(val node: RenderNode) {
+        var radius = Float.NaN
+    }
+
+    private class UnderlayPart(val node: RenderNode, val x: Float, val y: Float)
+
+    private val underlays = WeakHashMap<View, Underlay>()
+    private val underlayLocation = IntArray(2)
+
+    /**
+     * Backdrop for a glass view that lives in an app window: the captured frame (wallpaper, other
+     * windows) plus every view drawn before the glass inside the same window. Null for system windows
+     * or when nothing sits behind the glass.
+     */
+    private fun underlayFor(view: View, frame: BackdropFrame, blurRadius: Float): RenderNode? {
+        val params = view.rootView.layoutParams as? WindowManager.LayoutParams ?: return null
+        if (params.type >= WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW) return null
+        if (frame.bitmap.isRecycled) return null
+
+        val levels = ArrayList<List<UnderlayPart>>()
+        var child: View = view
+        var parent = child.parent
+        while (parent is android.view.ViewGroup) {
+            val index = parent.indexOfChild(child)
+            if (index > 0) {
+                parent.getLocationOnScreen(underlayLocation)
+                val level = ArrayList<UnderlayPart>()
+                for (i in 0 until index) {
+                    val sibling = parent.getChildAt(i)
+                    if (sibling.visibility != View.VISIBLE || sibling.alpha <= 0f) continue
+                    val node = sibling.call("updateDisplayListIfDirty") as? RenderNode ?: continue
+                    if (!node.hasDisplayList()) continue
+                    level.add(UnderlayPart(node, underlayLocation[0].toFloat(), underlayLocation[1].toFloat()))
+                }
+                if (level.isNotEmpty()) levels.add(level)
+            }
+            child = parent
+            parent = child.parent
+        }
+        if (levels.isEmpty()) return null
+
+        val underlay = underlays.getOrPut(view) { Underlay(RenderNode("ThunderGlassUnderlay")) }
+        val node = underlay.node
+        val bitmap = frame.bitmap
+        node.setPosition(0, 0, bitmap.width, bitmap.height)
+        val recording = node.beginRecording(bitmap.width, bitmap.height)
+        recording.drawBitmap(bitmap, 0f, 0f, backdropPaint)
+        recording.save()
+        recording.scale(frame.scale, frame.scale)
+        recording.translate(-frame.screenRect.left.toFloat(), -frame.screenRect.top.toFloat())
+        // outermost siblings first: they are drawn first inside their window
+        for (levelIndex in levels.indices.reversed()) {
+            for (part in levels[levelIndex]) {
+                recording.save()
+                recording.translate(part.x, part.y)
+                recording.drawRenderNode(part.node)
+                recording.restore()
+            }
+        }
+        recording.restore()
+        node.endRecording()
+
+        val radius = blurRadius * frame.scale
+        if (underlay.radius != radius) {
+            node.setRenderEffect(
+                if (radius > 0f) RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP) else null
+            )
+            underlay.radius = radius
+        }
+        return node
     }
 
     private fun backdropFor(owner: Any, frame: BackdropFrame, blurRadius: Float): RenderNode {

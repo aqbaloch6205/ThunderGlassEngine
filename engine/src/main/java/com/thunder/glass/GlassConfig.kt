@@ -146,6 +146,7 @@ object GlassConfig {
         private set
     var dialogs = PrefKeys.DEFAULT_MODULE
     var dock = PrefKeys.DEFAULT_MODULE
+    var popup = PrefKeys.DEFAULT_MODULE
         private set
     var dialogTint = PrefKeys.DEFAULT_DIALOG_TINT / 100f
         private set
@@ -263,6 +264,9 @@ object GlassConfig {
 
     val dockActive: Boolean
         get() = isActive && dock
+
+    val popupActive: Boolean
+        get() = isActive && popup
 
     val toastsActive: Boolean
         get() = isActive && toasts
@@ -387,6 +391,7 @@ object GlassConfig {
         activeVolumePanelSliderTint = percent(PrefKeys.ACTIVE_VOLUME_PANEL_SLIDER_TINT, PrefKeys.DEFAULT_ACTIVE_VOLUME_PANEL_SLIDER_TINT)
         dialogs = ModulePrefs.boolean(PrefKeys.DIALOGS, PrefKeys.DEFAULT_MODULE)
         dock = ModulePrefs.boolean(PrefKeys.DOCK, PrefKeys.DEFAULT_MODULE)
+        popup = ModulePrefs.boolean(PrefKeys.POPUP, PrefKeys.DEFAULT_MODULE)
         dialogTint = percent(PrefKeys.DIALOG_TINT, PrefKeys.DEFAULT_DIALOG_TINT)
         dialogButtonTint = percent(PrefKeys.DIALOG_BUTTON_TINT, PrefKeys.DEFAULT_DIALOG_BUTTON_TINT)
         dialogAccentTint = percent(PrefKeys.DIALOG_ACCENT_TINT, PrefKeys.DEFAULT_DIALOG_ACCENT_TINT)
@@ -459,6 +464,7 @@ object GlassConfig {
         PrefKeys.VOLUME_PANEL -> volumePanelActive
         PrefKeys.DIALOGS -> dialogsActive
         PrefKeys.DOCK -> dockActive
+        PrefKeys.POPUP -> popupActive
         PrefKeys.TOASTS -> toastsActive
         PrefKeys.BACK_GESTURE -> backGestureActive
         PrefKeys.STATUS_BAR_CHIPS -> statusBarChipsActive

@@ -68,6 +68,7 @@ object PrefKeys {
     const val ACTIVE_VOLUME_PANEL_SLIDER_TINT = "active_volume_panel_slider_tint"
     const val DIALOGS = "dialogs"
     const val DOCK = "dock"
+    const val POPUP = "popup"
     const val DIALOG_TINT = "dialog_tint"
     const val DIALOG_BUTTON_TINT = "dialog_button_tint"
     const val DIALOG_ACCENT_TINT = "dialog_accent_tint"
@@ -120,6 +121,7 @@ object PrefKeys {
         VOLUME_PANEL,
         DIALOGS,
         DOCK,
+        POPUP,
         TOASTS,
         BACK_GESTURE,
         STATUS_BAR_CHIPS,

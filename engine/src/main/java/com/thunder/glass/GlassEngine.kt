@@ -292,8 +292,8 @@ object GlassEngine {
         val s = GlassConfig.surface(surface)
         return if (GlassConfig.active(surface)) {
             // frost: a white veil over the blurred backdrop, "<surface>_tint" percent (dock only for now)
-            val veil = if (surface == PrefKeys.DOCK) {
-                (GlassConfig.tint("dock_tint") * 255f).toInt().coerceIn(0, 255)
+            val veil = if (surface == PrefKeys.DOCK || surface == PrefKeys.POPUP) {
+                (GlassConfig.tint(surface + "_tint") * 255f).toInt().coerceIn(0, 255)
             } else {
                 0
             }
