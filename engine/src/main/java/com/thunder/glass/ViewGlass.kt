@@ -554,8 +554,11 @@ object ViewGlass : BackdropClient {
         roots.forEach { root ->
             val view = root.call("getView") as? View ?: return@forEach
             if (!view.isAttachedToWindow) return@forEach
-            val type = (root.field("mWindowAttributes") as? WindowManager.LayoutParams)?.type
-            if (type == null || type < WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW) return@forEach
+            val type = (root.field("mWindowAttributes") as? WindowManager.LayoutParams)?.type ?: return@forEach
+            // An app window (launcher, settings...) that draws glass must also be left out of its own
+            // capture, otherwise the glass samples itself and feeds back into saturated noise.
+            val hostsGlass = synchronized(surfaces) { glassRoots.any { it === view } }
+            if (type < WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW && !hostsGlass) return@forEach
             val surface = root.call("getSurfaceControl") as? SurfaceControl
             if (surface != null && surface.isValid) {
                 layers.add(ExcludedWindow(view, surface, type == WindowManager.LayoutParams.TYPE_STATUS_BAR, WindowLayers.of(type)))

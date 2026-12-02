@@ -163,7 +163,12 @@ object ScreenCaptureBridge {
     private fun Any.configure(crop: Rect, scale: Float, exclude: Array<SurfaceControl>) {
         call("setSourceCrop", crop)
         call("setFrameScale", scale)
-        if (exclude.isNotEmpty()) call("setExcludeLayers", exclude)
+        if (exclude.isNotEmpty()) {
+            if (javaClass.methods.none { it.name == "setExcludeLayers" }) {
+                diagnose("capture builder has no setExcludeLayers: own window cannot be excluded (glass may feed back)")
+            }
+            call("setExcludeLayers", exclude)
+        }
     }
 
     private fun displayBounds(displayId: Int): Rect? {
