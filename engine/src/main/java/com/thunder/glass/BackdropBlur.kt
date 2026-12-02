@@ -34,9 +34,7 @@ class BackdropBlur {
             node.endRecording()
 
             if (radius != blurRadius) {
-                node.setRenderEffect(
-                    RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP)
-                )
+                node.setRenderEffect(GlassBlur.effect(blurRadius))
                 radius = blurRadius
             }
 

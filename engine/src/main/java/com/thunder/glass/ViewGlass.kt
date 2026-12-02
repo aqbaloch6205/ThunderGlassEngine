@@ -448,9 +448,7 @@ object ViewGlass : BackdropClient {
             // resolution, the glass node then only runs the shader. Radius is in capture pixels.
             val radius = blurRadius * frame.scale
             if (underlay.radius != radius) {
-                node.setRenderEffect(
-                    if (radius > 0f) RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP) else null
-                )
+                node.setRenderEffect(GlassBlur.effect(radius))
                 underlay.radius = radius
             }
         } else if (!underlay.radius.isNaN()) {
@@ -478,13 +476,7 @@ object ViewGlass : BackdropClient {
 
         if (backdrop.scale != frame.scale) {
             val radius = blurRadius * frame.scale
-            node.setRenderEffect(
-                if (radius > 0f) {
-                    RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
-                } else {
-                    null
-                }
-            )
+            node.setRenderEffect(GlassBlur.effect(radius))
             backdrop.scale = frame.scale
         }
         backdrop.frame = frame

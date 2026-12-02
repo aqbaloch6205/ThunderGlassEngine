@@ -283,11 +283,8 @@ class LiquidGlassRenderer(private val resolution: Float = 1f) {
 
     private fun effectFor(blurRadius: Float): RenderEffect {
         val glass = RenderEffect.createRuntimeShaderEffect(shader, "image")
-        if (blurRadius <= 0f) return glass
-        return RenderEffect.createChainEffect(
-            glass,
-            RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP)
-        )
+        val blur = GlassBlur.effect(blurRadius) ?: return glass
+        return RenderEffect.createChainEffect(glass, blur)
     }
 
     fun release() {
