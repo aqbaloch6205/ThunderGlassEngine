@@ -39,6 +39,8 @@ object ViewGlass : BackdropClient {
     private const val MIN_SCREEN_SCALE = 0.01f
     private const val BACKDROP_NODE_NAME = "ThunderGlassBackdropNode"
     private const val AMBIENT_REFRESH_RATE = 30f
+    private const val UNDERLAY_MODE_KEY = "underlay_mode"
+    private const val UNDERLAY_MODE_CHECK_MS = 500L
 
     private val surfaces = WeakHashMap<Any, GlassSurface>()
     private val views = WeakHashMap<View, Long>()
@@ -100,6 +102,19 @@ object ViewGlass : BackdropClient {
 
     @Volatile
     private var display = 0
+
+    // thunder_glass_underlay_mode: 0 = off (plain backdrop), 1 = blur inside the glass node, 2 = blur the underlay itself (default)
+    private var underlayMode = 2
+    private var underlayModeAt = 0L
+
+    private fun underlayMode(): Int {
+        val now = SystemClock.uptimeMillis()
+        if (now - underlayModeAt > UNDERLAY_MODE_CHECK_MS) {
+            underlayModeAt = now
+            underlayMode = ModulePrefs.float(UNDERLAY_MODE_KEY, 2f).toInt().coerceIn(0, 2)
+        }
+        return underlayMode
+    }
 
     @Volatile
     private var scaleHint = 0.5f
@@ -275,7 +290,9 @@ object ViewGlass : BackdropClient {
 
         // App windows (launcher...) are cut out of the capture, so what lies behind the glass inside
         // the same window (icons, pages) is composed back in from the views drawn before the glass.
-        val underlay = glassView?.let { underlayFor(it, frame, blurRadius) }
+        val mode = underlayMode()
+        val preBlur = mode == 2
+        val underlay = if (mode == 0) null else glassView?.let { underlayFor(it, frame, blurRadius, preBlur) }
         if (underlay != null) {
             return renderer.drawShared(
                 canvas,
@@ -295,7 +312,7 @@ object ViewGlass : BackdropClient {
                 screenScaleX,
                 screenScaleY,
                 join,
-                blurRadius
+                if (preBlur) 0f else blurRadius
             )
         }
 
@@ -357,7 +374,7 @@ object ViewGlass : BackdropClient {
      * windows) plus every view drawn before the glass inside the same window. Null for system windows
      * or when nothing sits behind the glass.
      */
-    private fun underlayFor(view: View, frame: BackdropFrame, blurRadius: Float): RenderNode? {
+    private fun underlayFor(view: View, frame: BackdropFrame, blurRadius: Float, preBlur: Boolean): RenderNode? {
         val params = view.rootView.layoutParams as? WindowManager.LayoutParams ?: return null
         if (params.type >= WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW) return null
         if (frame.bitmap.isRecycled) return null
@@ -405,8 +422,18 @@ object ViewGlass : BackdropClient {
         recording.restore()
         node.endRecording()
 
-        // no blur here: the renderer chains blur + glass in its own node, like the direct path
-        if (!underlay.radius.isNaN()) {
+        if (preBlur) {
+            // same as backdropFor (the original, working path): blur the whole backdrop once at capture
+            // resolution, the glass node then only runs the shader. Radius is in capture pixels.
+            val radius = blurRadius * frame.scale
+            if (underlay.radius != radius) {
+                node.setRenderEffect(
+                    if (radius > 0f) RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP) else null
+                )
+                underlay.radius = radius
+            }
+        } else if (!underlay.radius.isNaN()) {
+            // mode 1: the renderer chains blur + glass in its own node
             node.setRenderEffect(null)
             underlay.radius = Float.NaN
         }
