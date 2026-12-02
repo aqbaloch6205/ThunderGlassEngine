@@ -1,49 +1,66 @@
 # Thunder Glass Engine
 
-Native (no Xposed, no root) liquid-glass engine for Thunder A17. Ported from
-[GlassLayer](https://github.com/Mahmud0808/GlassLayer) (view path only).
+Native (no Xposed, no root) liquid-glass engine for Thunder A17, ported from
+[GlassLayer](https://github.com/Mahmud0808/GlassLayer). Everything that is pure graphics/logic lives
+here; only the tiny "call the engine from class X" hooks stay on the app side.
 
-**License: GPL-3.0** (GlassLayer is GPLv3, so this derived engine is too).
-Shipping it inside a ROM means the engine source must be available to ROM users.
-Keep this repo public and keep LICENSE + the Kyant AndroidLiquidGlass Apache-2.0 notice.
-Also keep credit to drdisagree/GlassLayer.
+**License: GPL-3.0** (GlassLayer is GPLv3, so this derived engine is too). Keep this repo public, keep
+LICENSE + the Kyant AndroidLiquidGlass Apache-2.0 notice, and credit drdisagree/GlassLayer.
 
-## Build
-GitHub -> Actions -> "Build engine dex" -> Run workflow -> download `thunder-glass-engine-dex`
-(`classes.dex` + `mapping.txt`). R8 shrinks the engine + Kotlin stdlib and moves everything
-except the public API into `com.thunder.glass.internal.r.*`, so it cannot clash with the Kotlin
-bundled in SystemUI/Settings.
+## Build / install
+Actions -> "Build engine dex" -> download `thunder-glass-engine-dex` (`classes.dex`, `mapping.txt`).
+Add `classes.dex` as the next free `classesN.dex` in `framework.jar`. R8 moves the Kotlin stdlib and all
+non-public classes into `com.thunder.glass.internal.r.*` so it cannot clash with SystemUI's Kotlin.
 
-## Install
-Add `classes.dex` as the next free `classesN.dex` in `framework.jar`. Nothing else is needed for
-the engine to load in every process.
+## What is inside
+- Glass core: shader, renderer, rim, blur, backdrop capture (+ failure diagnostics), `ViewGlassDrawable`
+- `GlassConfig` + `PrefKeys` (same keys/defaults as the app), `ModulePrefs` on Settings.System (live, no restart)
+- `CapturePacing`: performance mode fps cap, battery-saver and thermal actions (pause/ultra/saver/balanced)
+- Water ripple (shader, simulation, overlay window), unlock ripple, charging ripple, fingerprint sensor point
+- Lock-screen clock glass (mask, wallpaper blur, tracker), clock view detection
+- `ViewGlassUnderlay`: glass under any View (buttons, dialogs, cards) via begin/end draw, press spring + highlight
+- Dim-window tracker, doze tracker, touch tracker, cross-window-blur state, display root layer
+- Helpers: KyantThumb, track/thumb colours, switch/slider motion, solid shapes, keyboard slab, settings card shadow
 
-## Public API (what smali calls)
-`com.thunder.glass.GlassEngine` (all static, Java types only)
-- `attach(View, String surface)` / `detach(View)`: glass behind a view, its background is the shape
-- `drawRegion(View, Canvas, String surface, l, t, w, h, float[8] radii)`: for self-drawing hosts
-- `isEnabled(String surface)`, `setRootLayerProvider(IntFunction)`, `addFrameListener(Runnable)`, `setDebug(boolean)`
+## Settings (Settings.System, key = `thunder_glass_<name>`)
+Same names as the original app: `enabled` (0/1), `performance_mode` (0 full, 1 balanced 60, 2 saver 30, 3 ultra 15),
+`battery_saver_action`, `thermal_action`, `blur_radius` (dp), `refraction/reflection/rim/shadow` (percent, 100 = default),
+module switches (`tiles`, `footer`, `notifications`, `buttons`, `unlock_ripple`, ...) and tints in percent (`tile_tint` = 30 ...).
+Per-surface style override: `<surface>_blur_radius`, `<surface>_refraction`, ... (negative = inherit).
+Example: `settings put system thunder_glass_tile_tint 40`. Default for `enabled` is ON in this build.
 
-Smali example:
-    const-string v0, "qs_tile"
-    invoke-static {p0, v0}, Lcom/thunder/glass/GlassEngine;->attach(Landroid/view/View;Ljava/lang/String;)V
-
-## Settings (Settings.System, live via ContentObserver)
-Global: `thunder_glass_enabled`, `_max_fps`, `_blur_dp`, `_refraction`, `_reflection`, `_rim`, `_shadow`
-Per surface `<s>`: `thunder_glass_<s>_enabled`, `_tint` (ARGB int), plus optional per-surface overrides of the style keys.
-Example: `settings put system thunder_glass_qs_tile_tint 1090519039`
+## Hook map (what the app side calls). All are static on `com.thunder.glass.GlassEngine`
+| Where to hook | Call |
+|---|---|
+| `View.draw(Canvas)` start / end (framework) | `beginViewDraw(view, canvas)` -> token, `endViewDraw(view, canvas, token)` |
+| `View.drawableHotspotChanged(x,y)` | `onHotspotChanged(view, x, y)` |
+| any View you want glass on | `attach(view, "surface")` or `attachUnderlay(...)`, `attachPress(view, "buttons")` |
+| Compose draw / custom `onDraw` | `drawRegion(view, canvas, surface, l, t, w, h, radii8)` |
+| `StatusBarStateControllerImpl.setDozeAmountInternal` | `onDozeAmount(float)` |
+| `AndroidComposeView.dispatchTouchEvent` (before) | `onTouch(event)` |
+| `ViewRootImpl.setView` (before) | `onWindowAdded(view, layoutParams)` |
+| `RootDisplayAreaOrganizer.onDisplayAreaAppeared` (after) | `onDisplayAreaAppeared(this)` |
+| `KeyguardTransitionRepositoryImpl.emitTransition` | `onKeyguardTransition(fromStr, toStr, stateStr)` |
+| `KeyguardStateControllerImpl.notifyKeyguardGoingAway` | `onKeyguardGoingAway(bool)` |
+| `KeyguardUpdateMonitor.onFingerprintAuthenticated` | `onFingerprintAuthenticated()` |
+| `NotificationShadeWindowView.dispatchTouchEvent` | `onShadeTouch(event)` |
+| `AuthRippleView.onDraw`, `LightRevealScrim.onDraw` | `if (mutesStockRipple()) return` |
+| `WiredChargingRippleController.startRipple` | `if (onWiredChargingRipple(this)) return` |
+| `WirelessChargingLayout.onLayout` (after) | `onWirelessChargingLayout(this)` |
+| `KeyguardClockViewBinder.addClockViews`, `ClockEventController.setClock` | `onClock(clock)` |
+| custom clock style `addViews` / `updateClockView` | `onCustomClockView(currentClockView)` |
+| `ImageWallpaper$CanvasEngine.drawFrameOnCanvas` (after) | `onLockWallpaperFrame(this, bitmap)` |
+| `WallpaperService$Engine.setZoom` (after) | `onLockWallpaperZoom(this)` |
+Extras: `addRefreshListener`, `addBlurListener`, `addFrameListener`, `playRipple(ctx,x,y,scale)` (test), `setDebug`.
 
 ## Allowing a new app (capture)
-Run with `adb shell setprop log.tag.ThunderGlass D` and read `logcat -s ThunderGlass`.
-If capture fails the engine logs once per process why:
-- `permission denied ... READ_FRAME_BUFFER` -> add to privapp-permissions-<app>.xml (priv-app only)
-- `capture API missing` -> hidden API whitelist / wrong Android version
-- `no buffer (status N)` -> layer problem
+`adb shell setprop log.tag.ThunderGlass D`, then `logcat -s ThunderGlass`. The engine logs once per process why capture failed:
+`READ_FRAME_BUFFER` (privapp-permissions xml, priv-app only), missing capture API (hidden-API whitelist), or no buffer.
 
-## Not in v1 (comes with the hooks)
-Compose hosts (sliders, switches, QS tiles; hook calls `drawRegion` with a native canvas),
-lock-screen clock glass, water ripple, motion helpers. QS tiles on A17 are Compose, so they use `drawRegion`.
+## Still on the app side (needs the app's own classes / Compose)
+The Compose modifier plumbing for QS tiles, sliders, switches, volume panel, notification rows, QS open motion
+(they call `drawRegion`), and the SystemUI class names above. Engine API for them is ready.
 
 ## Status
-Source is ported and reviewed but NOT yet compiled (no Android SDK where it was written).
-First CI run may need small compile fixes. Send me the log.
+Ported and statically reviewed, **not compiled yet** (no Android SDK where it was written). First CI run may need small
+compile fixes: send the log.

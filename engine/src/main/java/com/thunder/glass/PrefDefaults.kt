@@ -1,0 +1,62 @@
+package com.thunder.glass
+
+/** Default percent value for each tint/level key (same numbers as the original app). */
+internal object PrefDefaults {
+
+    private val values = mapOf(
+        "blur_radius" to 12f,
+        "tile_tint" to 30f,
+        "active_tile_tint" to 65f,
+        "footer_tint" to 30f,
+        "active_footer_tint" to 65f,
+        "brightness_tint" to 30f,
+        "active_brightness_tint" to 65f,
+        "media_tint" to 60f,
+        "background_dim" to 40f,
+        "background_blur" to 40f,
+        "notification_tint" to 55f,
+        "notification_footer_tint" to 30f,
+        "heads_up_tint" to 55f,
+        "lockscreen_notification_tint" to 55f,
+        "lockscreen_shortcut_tint" to 30f,
+        "lockscreen_clock_tint" to 60f,
+        "fingerprint_tint" to 30f,
+        "bouncer_tint" to 30f,
+        "bouncer_accent_tint" to 50f,
+        "volume_tint" to 40f,
+        "volume_slider_tint" to 30f,
+        "active_volume_slider_tint" to 65f,
+        "power_menu_tint" to 40f,
+        "power_menu_button_tint" to 30f,
+        "power_menu_accent_tint" to 70f,
+        "switch_tint" to 55f,
+        "slider_tint" to 30f,
+        "active_slider_tint" to 65f,
+        "volume_panel_tint" to 40f,
+        "volume_panel_button_tint" to 30f,
+        "active_volume_panel_button_tint" to 65f,
+        "volume_panel_slider_tint" to 30f,
+        "active_volume_panel_slider_tint" to 65f,
+        "dialog_tint" to 60f,
+        "dialog_button_tint" to 50f,
+        "dialog_accent_tint" to 70f,
+        "dialog_active_tint" to 85f,
+        "toast_tint" to 50f,
+        "unlock_ripple_duration" to 1400f,
+        "unlock_ripple_strength" to 100f,
+        "unlock_ripple_speed" to 100f,
+        "back_gesture_tint" to 35f,
+        "button_tint" to 60f,
+        "status_bar_chip_tint" to 70f,
+        "transition_tint" to 50f,
+        "installer_dialog_tint" to 65f,
+        "keyboard_tint" to 85f,
+        "keyboard_key_tint" to 45f,
+        "keyboard_accent_tint" to 80f,
+        "settings_card_tint" to 55f,
+        "settings_icon_tint" to 75f,
+        "settings_accent_tint" to 85f
+    )
+
+    fun of(key: String): Float = values[key] ?: 100f
+}

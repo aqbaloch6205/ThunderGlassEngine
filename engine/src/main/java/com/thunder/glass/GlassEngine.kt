@@ -1,43 +1,124 @@
 package com.thunder.glass
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
+import android.view.MotionEvent
 import android.view.SurfaceControl
 import android.view.View
+import android.view.WindowManager
 import com.thunder.glass.internal.GlassLog
 import com.thunder.glass.internal.Guard
+import com.thunder.glass.internal.HostApplication
 import java.util.WeakHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.function.IntFunction
 
 /**
- * Public entry point. Everything here is static and uses only Java/Android types,
- * so smali hooks can call it directly, e.g.
+ * The one public entry point. Everything is static and uses only Java/Android types so smali can call it:
  *
- *     invoke-static {p0, v0}, Lcom/thunder/glass/GlassEngine;->attach(Landroid/view/View;Ljava/lang/String;)V
+ *   invoke-static {p0, v0}, Lcom/thunder/glass/GlassEngine;->attach(Landroid/view/View;Ljava/lang/String;)V
+ *
+ * Surface / tint names are the PrefKeys names ("tiles", "tile_tint", "buttons", ...).
+ * Settings live in Settings.System as thunder_glass_<name> (see ModulePrefs).
  */
 object GlassEngine {
 
     private const val TAG = "GlassEngine"
 
-    private class Attached(val original: Drawable?, val glass: ViewGlassDrawable, val wrapper: Drawable)
+    private class Attached(val original: Drawable?, val wrapper: Drawable)
 
     private val attached = WeakHashMap<View, Attached>()
-    private var listening = false
+    private val refreshListeners = CopyOnWriteArrayList<Runnable>()
+    private val blurListeners = CopyOnWriteArrayList<Runnable>()
 
-    /** Safe to call many times. attach() calls it for you. */
+    @Volatile
+    private var started = false
+
+    // ------------------------------------------------------------------ lifecycle
+
+    /** Safe to call many times, from any process. Everything else calls it lazily when it has a Context. */
     @JvmStatic
-    fun init(view: View) {
+    fun init(context: Context) {
+        if (started) return
+        synchronized(this) {
+            if (started) return
+            started = true
+        }
         Guard.run(TAG, Unit) {
-            GlassPrefs.init(view.context)
-            if (!listening) {
-                listening = true
-                GlassPrefs.addListener { invalidateAll() }
+            HostApplication.remember(context)
+            ModulePrefs.init(context)
+            GlassConfig.reload()
+            ModulePrefs.addListener {
+                GlassConfig.reload()
+                refreshAll()
             }
+            CapturePacing.start { refreshAll() }
+            WindowBlurState.start { blurListeners.forEach { Guard.run(TAG, Unit) { it.run() } } }
+            GlassLog.i("engine started in ${android.app.Application.getProcessName()}")
         }
     }
 
-    /** Puts live glass behind [view]'s content, on top of its current background (used as the shape). */
+    @JvmStatic
+    fun init(view: View) = init(view.context)
+
+    @JvmStatic
+    fun setDebug(enabled: Boolean) {
+        GlassLog.debug = enabled
+    }
+
+    /** Extra refresh work from hook-side code (Compose recomposition etc.). Runs on the main thread on every settings change. */
+    @JvmStatic
+    fun addRefreshListener(listener: Runnable) {
+        refreshListeners.addIfAbsent(listener)
+    }
+
+    /** Cross-window-blur setting changed. */
+    @JvmStatic
+    fun addBlurListener(listener: Runnable) {
+        blurListeners.addIfAbsent(listener)
+    }
+
+    /** Main-thread callback after each new backdrop frame (lets Compose hosts invalidate). */
+    @JvmStatic
+    fun addFrameListener(listener: Runnable) = ViewGlass.addFrameListener(listener)
+
+    @JvmStatic
+    fun isCrossWindowBlurEnabled(): Boolean = WindowBlurState.enabled
+
+    private fun refreshAll() {
+        Guard.run(TAG, Unit) {
+            ViewGlassUnderlay.refresh()
+            CapturePacing.refresh()
+            UnlockRipple.refresh()
+            LockscreenClockGlass.refresh()
+            val views = synchronized(attached) { attached.keys.toList() }
+            views.forEach { it.invalidate() }
+            ViewGlass.requestFrame()
+            refreshListeners.forEach { Guard.run(TAG, Unit) { it.run() } }
+        }
+    }
+
+    // ------------------------------------------------------------------ config readers
+
+    /** Master switch and capture available. */
+    @JvmStatic
+    fun isActive(): Boolean = GlassConfig.isActive
+
+    /** Is this surface (PrefKeys name, e.g. "tiles") on right now. */
+    @JvmStatic
+    fun isEnabled(surface: String): Boolean = GlassConfig.active(surface)
+
+    /** 0..1 tint for a *_tint key. */
+    @JvmStatic
+    fun tint(key: String): Float = GlassConfig.tint(key)
+
+    // ------------------------------------------------------------------ views
+
+    /** Puts live glass behind [view]'s content; its current background is used as the shape. */
     @JvmStatic
     fun attach(view: View, surface: String) {
         Guard.run(TAG, Unit) {
@@ -45,8 +126,8 @@ object GlassEngine {
             if (attached.containsKey(view)) return@run
             val original = view.background
             val glass = ViewGlassDrawable(view, original) { paramsFor(view, surface) }
-            val wrapper = LayerDrawable(arrayOf<Drawable>(glass, original ?: android.graphics.drawable.ColorDrawable(0)))
-            attached[view] = Attached(original, glass, wrapper)
+            val wrapper = LayerDrawable(arrayOf<Drawable>(glass, original ?: ColorDrawable(0)))
+            attached[view] = Attached(original, wrapper)
             view.background = wrapper
         }
     }
@@ -58,9 +139,6 @@ object GlassEngine {
             if (view.background === entry.wrapper) view.background = entry.original
         }
     }
-
-    @JvmStatic
-    fun isEnabled(surface: String): Boolean = GlassPrefs.surface(surface).enabled
 
     /**
      * For hosts that draw themselves (a Compose draw modifier, a custom View.onDraw).
@@ -78,41 +156,143 @@ object GlassEngine {
         radii: FloatArray
     ): Boolean = Guard.run(TAG, false) {
         init(view)
-        val p = GlassPrefs.surface(surface)
-        if (!p.enabled) return@run false
-        ViewGlass.drawView(view, canvas, left, top, width, height, radii, p.blurDp * density(view), p.tint, p.style)
+        if (!GlassConfig.active(surface)) return@run false
+        val s = GlassConfig.surface(surface)
+        ViewGlass.drawView(view, canvas, left, top, width, height, radii, s.blurRadiusPx, 0, s.style)
     }
 
-    /** Optional: a later SystemUI hook can supply the display root layer for cleaner capture. */
+    // ------------------------------------------------------------------ View.draw underlay (patch View.draw)
+
+    /** First line of View.draw(Canvas). Returns a token (may be null) for [endViewDraw]. */
+    @JvmStatic
+    fun beginViewDraw(view: View, canvas: Canvas): Any? = ViewGlassUnderlay.beginDraw(view, canvas)
+
+    /** Last line of View.draw(Canvas), in a finally. */
+    @JvmStatic
+    fun endViewDraw(view: View, canvas: Canvas, token: Any?) = ViewGlassUnderlay.endDraw(view, canvas, token)
+
+    /** View.drawableHotspotChanged(x, y) */
+    @JvmStatic
+    fun onHotspotChanged(view: View, x: Float, y: Float) = ViewGlassUnderlay.onHotspot(view, x, y)
+
+    @JvmStatic
+    fun attachUnderlay(
+        view: View,
+        surface: String,
+        tintKey: String,
+        glass: Boolean,
+        openEdges: Boolean,
+        tintInGlass: Boolean,
+        rimOnTop: Boolean,
+        segmented: Boolean,
+        sheenOnTop: Boolean,
+        imageContent: Boolean
+    ) {
+        init(view)
+        ViewGlassUnderlay.attachSimple(view, surface, tintKey, glass, openEdges, tintInGlass, rimOnTop, segmented, sheenOnTop, imageContent)
+    }
+
+    @JvmStatic
+    fun attachPress(view: View, surface: String) {
+        init(view)
+        ViewGlassUnderlay.attachPressSimple(view, surface)
+    }
+
+    @JvmStatic
+    fun detachUnderlay(view: View) = ViewGlassUnderlay.detach(view)
+
+    // ------------------------------------------------------------------ trackers
+
+    /** StatusBarStateControllerImpl.setDozeAmountInternal(float) (after) */
+    @JvmStatic
+    fun onDozeAmount(amount: Float) = DozeTracker.onDozeAmount(amount)
+
+    @JvmStatic
+    fun isDozing(): Boolean = DozeTracker.isDozing
+
+    /** AndroidComposeView.dispatchTouchEvent (before) */
+    @JvmStatic
+    fun onTouch(event: MotionEvent) = TouchTracker.track(event)
+
+    /** ViewRootImpl.setView(View, LayoutParams, ...) (before) */
+    @JvmStatic
+    fun onWindowAdded(root: View, params: WindowManager.LayoutParams) = WindowDimTracker.onWindowAdded(root, params)
+
+    /** RootDisplayAreaOrganizer.onDisplayAreaAppeared (after), pass `this`. */
+    @JvmStatic
+    fun onDisplayAreaAppeared(organizer: Any) = DisplayRootTracker.onAppeared(organizer)
+
     @JvmStatic
     fun setRootLayerProvider(provider: IntFunction<SurfaceControl?>?) {
         ScreenCaptureBridge.rootLayer = provider?.let { p -> { id: Int -> p.apply(id) } }
     }
 
-    /** Main-thread callback after each new backdrop frame (lets Compose hosts invalidate). */
-    @JvmStatic
-    fun addFrameListener(listener: Runnable) = ViewGlass.addFrameListener(listener)
+    // ------------------------------------------------------------------ ripples
 
+    /** KeyguardTransitionRepositoryImpl.emitTransition: step.from / step.to / step.transitionState as strings. */
     @JvmStatic
-    fun setDebug(enabled: Boolean) {
-        GlassLog.debug = enabled
+    fun onKeyguardTransition(from: String, to: String, state: String) = UnlockRipple.onKeyguardTransition(from, to, state)
+
+    /** KeyguardStateControllerImpl.notifyKeyguardGoingAway(boolean) (after) */
+    @JvmStatic
+    fun onKeyguardGoingAway(goingAway: Boolean) = UnlockRipple.onKeyguardGoingAway(goingAway)
+
+    /** KeyguardUpdateMonitor.onFingerprintAuthenticated (after) */
+    @JvmStatic
+    fun onFingerprintAuthenticated() = UnlockRipple.onFingerprintAuthenticated()
+
+    /** NotificationShadeWindowView.dispatchTouchEvent (before) */
+    @JvmStatic
+    fun onShadeTouch(event: MotionEvent) = UnlockRipple.onShadeTouch(event)
+
+    /** AuthRippleView.onDraw and LightRevealScrim.onDraw: return early when this is true. */
+    @JvmStatic
+    fun mutesStockRipple(): Boolean = UnlockRipple.mutesStock()
+
+    /** WiredChargingRippleController.startRipple(this): skip stock when true. */
+    @JvmStatic
+    fun onWiredChargingRipple(controller: Any?): Boolean = ChargingRipple.onWiredRipple(controller)
+
+    /** WirelessChargingLayout.onLayout (after), pass `this`. */
+    @JvmStatic
+    fun onWirelessChargingLayout(layout: View) = ChargingRipple.onWirelessLayout(layout)
+
+    /** Manual trigger (test): play the water ripple at screen position. */
+    @JvmStatic
+    fun playRipple(context: Context, x: Float, y: Float, durationScale: Float) {
+        init(context)
+        RippleOverlay.play(context, android.graphics.PointF(x, y), durationScale)
     }
 
+    @JvmStatic
+    fun cancelRipple() = RippleOverlay.cancel()
+
+    // ------------------------------------------------------------------ lock screen clock
+
+    /** KeyguardClockViewBinder.addClockViews(clock) / ClockEventController.setClock(clock): first arg. */
+    @JvmStatic
+    fun onClock(clock: Any) = LockscreenClockGlass.onClock(clock)
+
+    /** Custom clock style root (ClockStyle.currentClockView) after addViews / updateClockView. */
+    @JvmStatic
+    fun onCustomClockView(root: View) = LockscreenClockGlass.onCustomClockView(root)
+
+    /** ImageWallpaper$CanvasEngine.drawFrameOnCanvas (after): pass `this` and the bitmap. */
+    @JvmStatic
+    fun onLockWallpaperFrame(engine: Any, bitmap: Bitmap) = LockWallpaperTracker.onFrame(engine, bitmap)
+
+    /** WallpaperService$Engine.setZoom (after): pass `this`. */
+    @JvmStatic
+    fun onLockWallpaperZoom(engine: Any) = LockWallpaperTracker.onZoom(engine)
+
+    // ------------------------------------------------------------------ internal
+
     private fun paramsFor(view: View, surface: String): ViewGlassParams {
-        val p = GlassPrefs.surface(surface)
-        // disabled surfaces get a fully transparent param set via rimOnly=true + zero rim
-        return if (p.enabled) {
-            ViewGlassParams(p.blurDp * density(view), p.style, dim = p.tint)
+        val s = GlassConfig.surface(surface)
+        return if (GlassConfig.active(surface)) {
+            ViewGlassParams(s.blurRadiusPx, s.style)
         } else {
             ViewGlassParams(0f, LiquidGlassStyle(rim = 0f, reflection = 0f), rimOnly = true)
         }
-    }
-
-    private fun density(view: View) = view.resources.displayMetrics.density
-
-    private fun invalidateAll() {
-        val views = synchronized(attached) { attached.keys.toList() }
-        views.forEach { it.invalidate() }
-        ViewGlass.requestFrame()
     }
 }
