@@ -1,0 +1,47 @@
+name: Build engine dex
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['engine/**', 'dexpack/**', 'gradle/**', '*.kts', '.github/workflows/build_dex.yml']
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Build (R8 shrink + repackage)
+        run: |
+          chmod +x gradlew
+          ./gradlew :dexpack:assembleRelease --stacktrace
+
+      - name: Extract dex
+        run: |
+          mkdir -p out
+          apk=$(ls dexpack/build/outputs/apk/release/*.apk | head -1)
+          unzip -o "$apk" 'classes*.dex' -d out
+          cp dexpack/build/outputs/mapping/release/mapping.txt out/ || true
+          ls -l out
+          echo "--- dex count (must be 1 for a simple framework drop-in) ---"
+          ls out/classes*.dex | wc -l
+
+      - name: Check dex contents
+        run: |
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$bt/dexdump" -f out/classes.dex | grep -E "Class descriptor" | sed 's/.*://' | sort | head -60 || true
+          echo "--- kotlin.* classes left in the open (should be none) ---"
+          "$bt/dexdump" -f out/classes.dex | grep -E "Class descriptor.*'Lkotlin/" || echo "none"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thunder-glass-engine-dex
+          path: out/
+          if-no-files-found: error
