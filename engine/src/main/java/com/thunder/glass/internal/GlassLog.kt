@@ -14,7 +14,7 @@ internal object GlassLog {
     }
 
     fun d(message: String) {
-        if (debug) Log.d(TAG, message)
+        if (debug || Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, message)
     }
 
     fun e(message: String, throwable: Throwable? = null) {
