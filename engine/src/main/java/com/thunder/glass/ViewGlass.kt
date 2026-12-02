@@ -277,6 +277,11 @@ object ViewGlass : BackdropClient {
         // App windows (launcher...) are cut out of the capture, so what lies behind the glass inside
         // the same window (icons, pages) is composed back in from the views drawn before the glass.
         val underlay = glassView?.let { underlayFor(it, frame, blurRadius) }
+        logPath(
+            if (underlay != null) "underlay" else if (frame.blurred != null && frame.blurRadius == blurRadius) "direct" else "shared",
+            blurRadius,
+            frame
+        )
         if (underlay != null) {
             return renderer.drawShared(
                 canvas,
@@ -341,6 +346,21 @@ object ViewGlass : BackdropClient {
             screenScaleX,
             screenScaleY,
             join
+        )
+    }
+
+    private var pathLoggedAt = 0L
+
+    // One line per 1.5 s: which draw path ran and the numbers behind it, so a blur that does not
+    // look right can be read from the log instead of guessed.
+    private fun logPath(path: String, blurRadius: Float, frame: BackdropFrame) {
+        val now = SystemClock.uptimeMillis()
+        if (now - pathLoggedAt < 1500L) return
+        pathLoggedAt = now
+        GlassLog.d(
+            "draw path=$path blur=${blurRadius}px scaleHint=$scaleHint frameScale=${frame.scale} " +
+                "frameBlur=${frame.blurRadius} hasBlurred=${frame.blurred != null} " +
+                "bitmap=${frame.bitmap.width}x${frame.bitmap.height} rect=${frame.screenRect}"
         )
     }
 
