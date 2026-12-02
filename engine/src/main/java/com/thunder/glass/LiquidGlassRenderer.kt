@@ -108,12 +108,13 @@ class LiquidGlassRenderer(private val resolution: Float = 1f) {
         bottomExtend: Float = 0f,
         screenScaleX: Float = 1f,
         screenScaleY: Float = 1f,
-        join: GlassJoin? = null
+        join: GlassJoin? = null,
+        blurRadius: Float = 0f
     ): Boolean {
         if (!canvas.isHardwareAccelerated || frame.bitmap.isRecycled) return false
         if (width <= 0f || height <= 0f || alpha <= 0f) return true
 
-        val pad = ceil(minOf(width, height) * 0.25f).toInt()
+        val pad = ceil(blurRadius + minOf(width, height) * 0.25f).toInt()
         val nodeWidth = ceil((width + pad * 2) * resolution).toInt()
         val nodeHeight = ceil((height + pad * 2) * resolution).toInt()
 
@@ -138,7 +139,10 @@ class LiquidGlassRenderer(private val resolution: Float = 1f) {
             lightY
         )
         join?.let { LiquidGlassShader.join(shader, it, pad * resolution, resolution) }
-        node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "image"))
+        node.setRenderEffect(
+            if (blurRadius > 0f) effectFor(blurRadius * resolution)
+            else RenderEffect.createRuntimeShaderEffect(shader, "image")
+        )
         node.alpha = alpha
 
         canvas.save()

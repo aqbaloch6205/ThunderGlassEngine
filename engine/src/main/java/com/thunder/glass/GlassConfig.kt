@@ -306,14 +306,16 @@ object GlassConfig {
         val reflection = ModulePrefs.float(PrefKeys.REFLECTION, PrefKeys.DEFAULT_STYLE)
         val rim = ModulePrefs.float(PrefKeys.RIM, PrefKeys.DEFAULT_STYLE)
         val shadow = ModulePrefs.float(PrefKeys.SHADOW, PrefKeys.DEFAULT_STYLE)
-        global = styleOf(blurDp, refraction, reflection, rim, shadow)
+        val saturation = ModulePrefs.float(PrefKeys.SATURATION, PrefKeys.DEFAULT_STYLE)
+        global = styleOf(blurDp, refraction, reflection, rim, shadow, saturation)
         surfaces = PrefKeys.STYLE_SURFACES.associateWith { surface ->
             styleOf(
                 override(surface, PrefKeys.BLUR_RADIUS, blurDp),
                 override(surface, PrefKeys.REFRACTION, refraction),
                 override(surface, PrefKeys.REFLECTION, reflection),
                 override(surface, PrefKeys.RIM, rim),
-                override(surface, PrefKeys.SHADOW, shadow)
+                override(surface, PrefKeys.SHADOW, shadow),
+                override(surface, PrefKeys.SATURATION, saturation)
             )
         }
         tileTint = percent(PrefKeys.TILE_TINT, PrefKeys.DEFAULT_TILE_TINT)
@@ -416,16 +418,17 @@ object GlassConfig {
         keyboardAccentTint = percent(PrefKeys.KEYBOARD_ACCENT_TINT, PrefKeys.DEFAULT_KEYBOARD_ACCENT_TINT)
     }
 
-    private const val MAX_BLUR_DP = 40f
+    private const val MAX_BLUR_DP = 100f
 
-    private fun styleOf(blurDp: Float, refraction: Float, reflection: Float, rim: Float, shadow: Float) =
+    private fun styleOf(blurDp: Float, refraction: Float, reflection: Float, rim: Float, shadow: Float, saturation: Float) =
         SurfaceStyle(
             blurRadiusPx = blurDp.coerceIn(0f, MAX_BLUR_DP) * density(),
             style = LiquidGlassStyle(
                 refraction = refraction / 100f,
                 reflection = reflection / 100f,
                 rim = rim / 100f,
-                shadow = shadow / 100f
+                shadow = shadow / 100f,
+                saturation = saturation.coerceAtLeast(0f) / 100f
             )
         )
 

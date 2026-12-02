@@ -294,7 +294,8 @@ object ViewGlass : BackdropClient {
                 bottomExtend,
                 screenScaleX,
                 screenScaleY,
-                join
+                join,
+                blurRadius
             )
         }
 
@@ -404,12 +405,10 @@ object ViewGlass : BackdropClient {
         recording.restore()
         node.endRecording()
 
-        val radius = blurRadius * frame.scale
-        if (underlay.radius != radius) {
-            node.setRenderEffect(
-                if (radius > 0f) RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP) else null
-            )
-            underlay.radius = radius
+        // no blur here: the renderer chains blur + glass in its own node, like the direct path
+        if (!underlay.radius.isNaN()) {
+            node.setRenderEffect(null)
+            underlay.radius = Float.NaN
         }
         return node
     }

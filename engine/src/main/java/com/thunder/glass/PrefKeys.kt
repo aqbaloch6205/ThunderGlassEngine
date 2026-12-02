@@ -20,6 +20,7 @@ object PrefKeys {
     const val REFLECTION = "reflection"
     const val RIM = "rim"
     const val SHADOW = "shadow"
+    const val SATURATION = "saturation"
     const val TILE_TINT = "tile_tint"
     const val ACTIVE_TILE_TINT = "active_tile_tint"
     const val FOOTER_TINT = "footer_tint"
@@ -130,7 +131,7 @@ object PrefKeys {
         INSTALLER_DIALOGS,
         KEYBOARD
     )
-    val STYLE_PARAMS = listOf(BLUR_RADIUS, REFRACTION, REFLECTION, RIM, SHADOW)
+    val STYLE_PARAMS = listOf(BLUR_RADIUS, REFRACTION, REFLECTION, RIM, SHADOW, SATURATION)
 
     fun styleOverride(surface: String, param: String): String = surface + "_" + param
 

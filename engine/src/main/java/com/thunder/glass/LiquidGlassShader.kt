@@ -146,7 +146,7 @@ object LiquidGlassShader {
         shader.setFloatUniform("rimWidth", (RIM_WIDTH * resolution).coerceAtLeast(1f))
         shader.setFloatUniform("reflection", style.reflection)
         shader.setFloatUniform("shadow", style.shadow)
-        shader.setFloatUniform("saturation", SATURATION)
+        shader.setFloatUniform("saturation", SATURATION * style.saturation)
         shader.setFloatUniform("join", 0f)
         shader.setFloatUniform(
             "dim",
