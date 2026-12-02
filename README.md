@@ -25,7 +25,7 @@ non-public classes into `com.thunder.glass.internal.r.*` so it cannot clash with
 ## Settings (Settings.System, key = `thunder_glass_<name>`)
 Same names as the original app: `enabled` (0/1), `performance_mode` (0 full, 1 balanced 60, 2 saver 30, 3 ultra 15),
 `battery_saver_action`, `thermal_action`, `blur_radius` (dp), `refraction/reflection/rim/shadow` (percent, 100 = default),
-module switches (`tiles`, `footer`, `notifications`, `buttons`, `unlock_ripple`, ...) and tints in percent (`tile_tint` = 30 ...).
+module switches (`tiles`, `footer`, `notifications`, `buttons`, `folder`, `unlock_ripple`, ...) and tints in percent (`tile_tint` = 30 ...).
 Per-surface style override: `<surface>_blur_radius`, `<surface>_refraction`, ... (negative = inherit).
 Example: `settings put system thunder_glass_tile_tint 40`. Default for `enabled` is ON in this build.
 
@@ -44,6 +44,8 @@ Example: `settings put system thunder_glass_tile_tint 40`. Default for `enabled`
 | `KeyguardStateControllerImpl.notifyKeyguardGoingAway` | `onKeyguardGoingAway(bool)` |
 | `KeyguardUpdateMonitor.onFingerprintAuthenticated` | `onFingerprintAuthenticated()` |
 | `NotificationShadeWindowView.dispatchTouchEvent` | `onShadeTouch(event)` |
+| `PreviewBackground.drawBackground` (start; closed folder icon) | `if (drawFolderIcon(view, canvas, style, previewSize, scale, offX, offY, scaledRadius, clipPathOrNull)) skip stock fill` |
+| `Folder.dispatchDraw` (open folder panel) | `if (drawFolderPanel(this, canvas)) skip BlurBackgroundHelper + mBackground` |
 | `AuthRippleView.onDraw`, `LightRevealScrim.onDraw` | `if (mutesStockRipple()) return` |
 | `WiredChargingRippleController.startRipple` | `if (onWiredChargingRipple(this)) return` |
 | `WirelessChargingLayout.onLayout` (after) | `onWirelessChargingLayout(this)` |

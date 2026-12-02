@@ -147,6 +147,8 @@ object GlassConfig {
         private set
     var dialogs = PrefKeys.DEFAULT_MODULE
     var dock = PrefKeys.DEFAULT_MODULE
+    var folder = PrefKeys.DEFAULT_MODULE
+        private set
     var popup = PrefKeys.DEFAULT_MODULE
         private set
     var dialogTint = PrefKeys.DEFAULT_DIALOG_TINT / 100f
@@ -265,6 +267,9 @@ object GlassConfig {
 
     val dockActive: Boolean
         get() = isActive && dock
+
+    val folderActive: Boolean
+        get() = isActive && folder
 
     val popupActive: Boolean
         get() = isActive && popup
@@ -394,6 +399,7 @@ object GlassConfig {
         activeVolumePanelSliderTint = percent(PrefKeys.ACTIVE_VOLUME_PANEL_SLIDER_TINT, PrefKeys.DEFAULT_ACTIVE_VOLUME_PANEL_SLIDER_TINT)
         dialogs = ModulePrefs.boolean(PrefKeys.DIALOGS, PrefKeys.DEFAULT_MODULE)
         dock = ModulePrefs.boolean(PrefKeys.DOCK, PrefKeys.DEFAULT_MODULE)
+        folder = ModulePrefs.boolean(PrefKeys.FOLDER, PrefKeys.DEFAULT_MODULE)
         popup = ModulePrefs.boolean(PrefKeys.POPUP, PrefKeys.DEFAULT_MODULE)
         underlay = ModulePrefs.boolean("underlay", true)
         dialogTint = percent(PrefKeys.DIALOG_TINT, PrefKeys.DEFAULT_DIALOG_TINT)
@@ -471,6 +477,7 @@ object GlassConfig {
         PrefKeys.VOLUME_PANEL -> volumePanelActive
         PrefKeys.DIALOGS -> dialogsActive
         PrefKeys.DOCK -> dockActive
+        PrefKeys.FOLDER -> folderActive
         PrefKeys.POPUP -> popupActive
         PrefKeys.TOASTS -> toastsActive
         PrefKeys.BACK_GESTURE -> backGestureActive

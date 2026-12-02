@@ -5,6 +5,8 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Path
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
@@ -161,6 +163,86 @@ object GlassEngine {
         if (!GlassConfig.active(surface)) return@run false
         val s = GlassConfig.surface(surface)
         ViewGlass.drawView(view, canvas, left, top, width, height, radii, s.blurRadiusPx, 0, s.style)
+    }
+
+    // ------------------------------------------------------------------ launcher folders
+
+    /**
+     * Closed folder icon background (Launcher3 PreviewBackground.drawBackground).
+     * [view] is the view whose canvas is being drawn (the CellLayout while drawing is delegated, else the FolderIcon).
+     * [style] 1 = rounded square (radius 15% of [previewSize]); anything else is the icon shape, in which case
+     * [clip] must be that shape's path (canvas coordinates) and [scaledRadius] its radius.
+     * Returns true when glass was drawn, so the caller skips the stock fill.
+     */
+    @JvmStatic
+    fun drawFolderIcon(
+        view: View,
+        canvas: Canvas,
+        style: Int,
+        previewSize: Int,
+        scale: Float,
+        offsetX: Int,
+        offsetY: Int,
+        scaledRadius: Int,
+        clip: Path?
+    ): Boolean = Guard.run(TAG, false) {
+        init(view)
+        if (!GlassConfig.active(PrefKeys.FOLDER)) return@run false
+        val left: Float
+        val top: Float
+        val size: Float
+        val radius: Float
+        if (style == 1) {
+            size = previewSize * scale
+            val inset = (previewSize - size) / 2f
+            left = offsetX + inset
+            top = offsetY + inset
+            radius = previewSize * 0.15f
+        } else {
+            size = scaledRadius * 2f
+            left = offsetX.toFloat()
+            top = offsetY.toFloat()
+            radius = scaledRadius.toFloat()
+        }
+        drawFolderGlass(view, canvas, left, top, size, size, radius, clip)
+    }
+
+    /**
+     * Open folder panel (Launcher3 Folder.dispatchDraw). Uses the view's own background corner radius.
+     * Returns true when glass was drawn, so the caller skips BlurBackgroundHelper and the stock background.
+     */
+    @JvmStatic
+    fun drawFolderPanel(view: View, canvas: Canvas): Boolean = Guard.run(TAG, false) {
+        init(view)
+        if (!GlassConfig.active(PrefKeys.FOLDER)) return@run false
+        val radius = (view.background as? GradientDrawable)?.cornerRadius
+            ?: (28f * view.resources.displayMetrics.density)
+        drawFolderGlass(view, canvas, 0f, 0f, view.width.toFloat(), view.height.toFloat(), radius, null)
+    }
+
+    private fun drawFolderGlass(
+        view: View,
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        radius: Float,
+        clip: Path?
+    ): Boolean {
+        val s = GlassConfig.surface(PrefKeys.FOLDER)
+        val night = (view.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val veil = (GlassConfig.tint(PrefKeys.FOLDER_TINT) * 255f).toInt().coerceIn(0, 255)
+        val tint = if (night) Color.argb(veil, 18, 18, 22) else Color.argb(veil, 255, 255, 255)
+        val radii = FloatArray(8) { radius }
+        val saved = if (clip != null) canvas.save() else -1
+        if (clip != null) canvas.clipPath(clip)
+        try {
+            return ViewGlass.drawView(view, canvas, left, top, width, height, radii, s.blurRadiusPx, tint, s.style)
+        } finally {
+            if (saved >= 0) canvas.restoreToCount(saved)
+        }
     }
 
     // ------------------------------------------------------------------ View.draw underlay (patch View.draw)

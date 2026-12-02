@@ -69,6 +69,8 @@ object PrefKeys {
     const val ACTIVE_VOLUME_PANEL_SLIDER_TINT = "active_volume_panel_slider_tint"
     const val DIALOGS = "dialogs"
     const val DOCK = "dock"
+    const val FOLDER = "folder"
+    const val FOLDER_TINT = "folder_tint"
     const val POPUP = "popup"
     const val DIALOG_TINT = "dialog_tint"
     const val DIALOG_BUTTON_TINT = "dialog_button_tint"
@@ -122,6 +124,7 @@ object PrefKeys {
         VOLUME_PANEL,
         DIALOGS,
         DOCK,
+        FOLDER,
         POPUP,
         TOASTS,
         BACK_GESTURE,
@@ -174,6 +177,7 @@ object PrefKeys {
     const val DEFAULT_VOLUME_PANEL_SLIDER_TINT = 30f
     const val DEFAULT_ACTIVE_VOLUME_PANEL_SLIDER_TINT = 65f
     const val DEFAULT_DIALOG_TINT = 60f
+    const val DEFAULT_FOLDER_TINT = 20f
     const val DEFAULT_DIALOG_BUTTON_TINT = 50f
     const val DEFAULT_DIALOG_ACCENT_TINT = 70f
     const val DEFAULT_DIALOG_ACTIVE_TINT = 85f
