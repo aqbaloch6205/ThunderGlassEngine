@@ -38,7 +38,7 @@ internal object FolderSpan {
     }
 
     private fun modeOf(info: Any?): Int {
-        val id = info.field("id") as? Int ?: return FolderPrefs.MODE_TILE
+        val id = info.field("id") as? Int ?: return FolderPrefs.MODE_BIG
         return FolderPrefs.homeMode(id.toLong())
     }
 
@@ -132,7 +132,7 @@ internal object FolderSpan {
         if (chosen == null) {
             layout.call("markCellsAsOccupiedForView", icon)
             // Tile is the default look of every folder: stay quiet instead of toasting on every bind
-            if (mode != FolderPrefs.MODE_TILE) try {
+            if (mode != FolderPrefs.MODE_BIG) try {
                 Toast.makeText(icon.context, "Not enough free space next to this folder", Toast.LENGTH_SHORT).show()
             } catch (_: Throwable) {
             }

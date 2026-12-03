@@ -257,7 +257,7 @@ internal class FolderEditSheet(
         private class Mini(val isHome: Boolean) {
             var cols = 3f
             var rows = 3f
-            var target = FolderPrefs.MODE_TILE
+            var target = FolderPrefs.MODE_BIG
             var animator: ValueAnimator? = null
         }
 

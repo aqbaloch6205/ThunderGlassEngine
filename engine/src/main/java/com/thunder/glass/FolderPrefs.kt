@@ -46,11 +46,11 @@ internal object FolderPrefs {
     fun setSizeMode(context: Context, folderId: Long, mode: Int) = write(context, "size_$folderId", mode, MODE_GRID)
 
     /** Closed (home screen) folder look. */
-    // Default = the new 3x3 tile. A stale stored 0 (old stock 1x1 / old grid) is upgraded to the tile as well.
+    // Default = Big (2x2) for every new folder. A stale stored 0 (old stock 1x1 / old grid) becomes Big too.
     fun homeMode(folderId: Long, context: Context? = null): Int {
-        val m = read("home_$folderId", context, MODE_TILE, MODE_TILE)
-        return if (m == MODE_GRID) MODE_TILE else m
+        val m = read("home_$folderId", context, MODE_TILE, MODE_BIG)
+        return if (m == MODE_GRID) MODE_BIG else m
     }
 
-    fun setHomeMode(context: Context, folderId: Long, mode: Int) = write(context, "home_$folderId", mode, MODE_TILE)
+    fun setHomeMode(context: Context, folderId: Long, mode: Int) = write(context, "home_$folderId", mode, MODE_BIG)
 }

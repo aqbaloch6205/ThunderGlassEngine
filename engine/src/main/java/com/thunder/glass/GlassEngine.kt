@@ -361,12 +361,12 @@ object GlassEngine {
             pitchY = maxOf(pitchX, tileH - 2f * marginX - c)
         }
         if (mode == FolderPrefs.MODE_TILE) {
-            // 3x3 tile: icon = GRID_ICON_RATIO of the tile, fixed gap, same margin on all four sides
-            val ref = minOf(tileW, tileH)
-            c = GRID_ICON_RATIO * ref
-            pitchX = c + GRID_GAP_RATIO * ref
-            val marginX = (tileW - 2f * pitchX - c) / 2f
-            pitchY = maxOf(pitchX, (tileH - 2f * marginX - c) / 2f)
+            // 3x3 tile = the Row folder repeated on 3 rows: same icon size as Row (one cell icon), icons sit exactly on
+            // the grid columns (pitch = one cell width) and on the grid rows (pitch = one cell height)
+            val one = avail * (1f - 2f * TILE_PAD)
+            c = TILE_ICON_WIDE * one
+            pitchX = if (extraX > 0f) extraX / (2f + FolderSpan.ROW_EXTRA_W) else c * TILE_GAP_ROW
+            pitchY = if (extraY > 0f) extraY / 2f else pitchX
         }
         val centreX = -extraX / 2f + tileW / 2f
         val centreY = tileH / 2f
@@ -381,7 +381,7 @@ object GlassEngine {
             size = 0.46f * c
         }
         // measured on device: Big folder icons are drawn about 11% smaller than the scale asked for, so ask for more
-        val k = if (mode == FolderPrefs.MODE_BIG || mode == FolderPrefs.MODE_TILE) 1f / BIG_RENDER_FACTOR else 1f
+        val k = if (mode == FolderPrefs.MODE_BIG) 1f / BIG_RENDER_FACTOR else 1f
         // the bigger asked box is anchored at its top-left, so the visible icon sat (k-1)/2 right and down of where it
         // should be (that was the extra padding on top / left). Move the box back so the visible icon is centred.
         x -= size * (k - 1f) / 2f
@@ -491,7 +491,7 @@ object GlassEngine {
 
     /** HOME SCREEN folder icon: 4 = 3x3 tile (3x3 cells, default), 1 = row (3x1 cells), 2 = column (1x2 cells), 3 = big (2x2 cells). */
     @JvmStatic
-    fun folderHomeMode(folderId: Long): Int = Guard.run(TAG, FolderPrefs.MODE_TILE) { FolderPrefs.homeMode(folderId) }
+    fun folderHomeMode(folderId: Long): Int = Guard.run(TAG, FolderPrefs.MODE_BIG) { FolderPrefs.homeMode(folderId) }
 
     /**
      * Style used for folders whose own style is 0 (the stock circle): 1 = rounded square with the 3x3 grid preview.
