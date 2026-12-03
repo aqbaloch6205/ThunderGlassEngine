@@ -1,0 +1,352 @@
+package com.thunder.glass
+
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.drawable.GradientDrawable
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * "Edit folder" bottom sheet: name field, live size preview and the three size choices
+ * (grid / row / column). Plain Views only, so it can live in the engine and be called from any launcher.
+ */
+internal class FolderEditSheet(
+    private val activity: Activity,
+    private val folderId: Long,
+    initialName: String,
+    private val itemCount: Int,
+    private val onApply: (name: String, mode: Int) -> Unit
+) {
+
+    private val night = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+    private val textColor = if (night) Color.WHITE else Color.rgb(24, 24, 28)
+    private val subColor = if (night) Color.argb(170, 255, 255, 255) else Color.argb(170, 24, 24, 28)
+    private val accent = Color.rgb(76, 141, 255)
+    private val fieldFill = if (night) Color.argb(60, 255, 255, 255) else Color.argb(90, 255, 255, 255)
+
+    private var mode = FolderPrefs.sizeMode(folderId, activity)
+    private lateinit var root: FrameLayout
+    private lateinit var card: LinearLayout
+    private lateinit var nameField: EditText
+    private lateinit var preview: PreviewView
+    private val buttons = ArrayList<SizeButton>()
+    private var closed = false
+
+    private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, activity.resources.displayMetrics)
+    private fun dpi(v: Float) = dp(v).toInt()
+
+    fun show() {
+        val decor = activity.window.decorView as? ViewGroup ?: return
+        GlassEngine.init(activity)
+
+        root = FrameLayout(activity).apply {
+            setBackgroundColor(Color.argb(110, 0, 0, 0))
+            isClickable = true
+            setOnClickListener { close() }
+            alpha = 0f
+        }
+
+        card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            val pad = dpi(18f)
+            setPadding(pad, dpi(10f), pad, pad + dpi(8f))
+            background = GradientDrawable().apply {
+                val r = dp(30f)
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setColor(if (night) Color.argb(120, 18, 18, 22) else Color.argb(150, 255, 255, 255))
+            }
+        }
+        root.addView(
+            card,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+        )
+
+        // grabber
+        card.addView(View(activity).apply {
+            background = GradientDrawable().apply { cornerRadius = dp(2f); setColor(subColor) }
+        }, LinearLayout.LayoutParams(dpi(36f), dpi(4f)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dpi(10f)
+        })
+
+        card.addView(buildHeader())
+        card.addView(buildNameField(initialName = nameInitial), lp(top = 14f))
+        preview = PreviewView(activity, itemCount, night).also { it.setMode(mode, false) }
+        card.addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpi(190f)).apply { topMargin = dpi(14f) })
+        card.addView(label("Size"), lp(top = 16f))
+        card.addView(buildSizeRow(), lp(top = 8f))
+
+        decor.addView(root, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        GlassEngine.attach(card, PrefKeys.FOLDER)
+
+        card.translationY = dp(60f)
+        card.animate().translationY(0f).setDuration(220).start()
+        root.animate().alpha(1f).setDuration(180).start()
+    }
+
+    private var nameInitial = initialName
+
+    private fun lp(top: Float) = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { topMargin = dpi(top) }
+
+    private fun label(text: String) = TextView(activity).apply {
+        this.text = text
+        setTextColor(subColor)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setPadding(dpi(4f), 0, 0, 0)
+    }
+
+    private fun buildHeader(): View {
+        val row = FrameLayout(activity)
+        val close = TextView(activity).apply {
+            text = "✕"
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            gravity = Gravity.CENTER
+            setOnClickListener { close() }
+        }
+        val title = TextView(activity).apply {
+            text = "Edit folder"
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            gravity = Gravity.CENTER
+        }
+        val done = TextView(activity).apply {
+            text = "✓"
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+            gravity = Gravity.CENTER
+            setOnClickListener { apply() }
+        }
+        row.addView(close, FrameLayout.LayoutParams(dpi(44f), dpi(44f), Gravity.START or Gravity.CENTER_VERTICAL))
+        row.addView(title, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dpi(44f), Gravity.CENTER))
+        row.addView(done, FrameLayout.LayoutParams(dpi(44f), dpi(44f), Gravity.END or Gravity.CENTER_VERTICAL))
+        return row
+    }
+
+    private fun buildNameField(initialName: String): View {
+        nameField = EditText(activity).apply {
+            setText(initialName)
+            setSelection(text.length)
+            hint = "Folder"
+            setTextColor(textColor)
+            setHintTextColor(subColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setSingleLine(true)
+            setPadding(dpi(16f), 0, dpi(16f), 0)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14f)
+                setColor(fieldFill)
+                setStroke(dpi(1.5f), accent)
+            }
+            setOnEditorActionListener { v, _, _ ->
+                (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+                    .hideSoftInputFromWindow(v.windowToken, 0)
+                true
+            }
+        }
+        nameField.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpi(52f))
+        return nameField
+    }
+
+    private fun buildSizeRow(): View {
+        val holder = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dpi(10f), dpi(10f), dpi(10f), dpi(10f))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20f)
+                setColor(if (night) Color.argb(70, 0, 0, 0) else Color.argb(60, 255, 255, 255))
+            }
+        }
+        val modes = intArrayOf(FolderPrefs.MODE_GRID, FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN)
+        val names = arrayOf("Grid", "Row", "Column")
+        modes.forEachIndexed { i, m ->
+            val b = SizeButton(activity, m, night, accent).also {
+                it.contentDescription = names[i]
+                it.selectedMode = (m == mode)
+                it.setOnClickListener { select(m) }
+            }
+            buttons += b
+            holder.addView(b, LinearLayout.LayoutParams(0, dpi(92f), 1f).apply {
+                if (i > 0) marginStart = dpi(10f)
+            })
+        }
+        return holder
+    }
+
+    private fun select(m: Int) {
+        mode = m
+        buttons.forEach { it.selectedMode = (it.mode == m) }
+        preview.setMode(m, true)
+    }
+
+    private fun apply() {
+        val name = nameField.text?.toString()?.trim().orEmpty()
+        FolderPrefs.setSizeMode(activity, folderId, mode)
+        close()
+        onApply(name, mode)
+    }
+
+    private fun close() {
+        if (closed) return
+        closed = true
+        (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+            .hideSoftInputFromWindow(nameField.windowToken, 0)
+        GlassEngine.detach(card)
+        card.animate().translationY(dp(60f)).setDuration(160).start()
+        root.animate().alpha(0f).setDuration(160).withEndAction {
+            (root.parent as? ViewGroup)?.removeView(root)
+        }.start()
+    }
+
+    // ------------------------------------------------------------------ views
+
+    /** Gradient card with a miniature folder whose shape follows the chosen size. */
+    private class PreviewView(context: Context, private val count: Int, private val night: Boolean) : View(context) {
+
+        private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val panel = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val tile = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rect = RectF()
+        private var cols = 3f
+        private var rows = 3f
+        private var target = FolderPrefs.MODE_GRID
+        private var animator: ValueAnimator? = null
+
+        private val palette = intArrayOf(
+            Color.rgb(224, 64, 72), Color.rgb(46, 98, 190), Color.rgb(250, 250, 250),
+            Color.rgb(226, 160, 40), Color.rgb(64, 196, 160), Color.rgb(244, 100, 50),
+            Color.rgb(240, 130, 60), Color.rgb(170, 40, 70), Color.rgb(120, 90, 200)
+        )
+
+        fun setMode(mode: Int, animate: Boolean) {
+            target = mode
+            val toCols = if (mode == FolderPrefs.MODE_COLUMN) 1f else 3f
+            val toRows = if (mode == FolderPrefs.MODE_ROW) 1f else 3f
+            animator?.cancel()
+            if (!animate) {
+                cols = toCols; rows = toRows; invalidate(); return
+            }
+            val fromC = cols
+            val fromR = rows
+            animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 260
+                addUpdateListener {
+                    val t = it.animatedValue as Float
+                    cols = fromC + (toCols - fromC) * t
+                    rows = fromR + (toRows - fromR) * t
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val radius = 22f * resources.displayMetrics.density
+            bg.shader = LinearGradient(
+                0f, 0f, w, h,
+                intArrayOf(Color.rgb(176, 112, 255), Color.rgb(70, 90, 220), Color.rgb(30, 60, 170)),
+                null, Shader.TileMode.CLAMP
+            )
+            rect.set(0f, 0f, w, h)
+            canvas.drawRoundRect(rect, radius, radius, bg)
+
+            val cell = h * 0.22f
+            val gap = cell * 0.18f
+            val pad = cell * 0.32f
+            val pw = cols * cell + (cols - 1f) * gap + pad * 2
+            val ph = rows * cell + (rows - 1f) * gap + pad * 2
+            val left = (w - pw) / 2f
+            val top = (h - ph) / 2f
+            panel.color = Color.argb(if (night) 110 else 150, 255, 255, 255)
+            rect.set(left, top, left + pw, top + ph)
+            canvas.drawRoundRect(rect, cell * 0.55f, cell * 0.55f, panel)
+
+            val shown = when (target) {
+                FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN -> 3
+                else -> 9
+            }.coerceAtMost(maxOf(count, 1))
+            val perRow = if (target == FolderPrefs.MODE_COLUMN) 1 else 3
+            for (i in 0 until shown) {
+                val cx = i % perRow
+                val cy = i / perRow
+                val x = left + pad + cx * (cell + gap)
+                val y = top + pad + cy * (cell + gap)
+                tile.color = palette[i % palette.size]
+                rect.set(x, y, x + cell, y + cell)
+                canvas.drawRoundRect(rect, cell * 0.28f, cell * 0.28f, tile)
+            }
+        }
+    }
+
+    /** One of the three size choices, drawn as a dot glyph. */
+    private class SizeButton(context: Context, val mode: Int, private val night: Boolean, private val accent: Int) :
+        View(context) {
+
+        var selectedMode = false
+            set(value) { field = value; invalidate() }
+
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rect = RectF()
+
+        override fun onDraw(canvas: Canvas) {
+            val d = resources.displayMetrics.density
+            val w = width.toFloat()
+            val h = height.toFloat()
+            fill.color = if (selectedMode) {
+                if (night) Color.argb(110, 255, 255, 255) else Color.argb(170, 255, 255, 255)
+            } else {
+                if (night) Color.argb(45, 255, 255, 255) else Color.argb(70, 255, 255, 255)
+            }
+            rect.set(0f, 0f, w, h)
+            canvas.drawRoundRect(rect, 16f * d, 16f * d, fill)
+            if (selectedMode) {
+                stroke.color = accent
+                stroke.strokeWidth = 2f * d
+                rect.set(1f * d, 1f * d, w - 1f * d, h - 1f * d)
+                canvas.drawRoundRect(rect, 16f * d, 16f * d, stroke)
+            }
+            dot.color = if (night) Color.WHITE else Color.rgb(40, 40, 48)
+            val s = 9f * d
+            val g = 4f * d
+            val cols = if (mode == FolderPrefs.MODE_COLUMN) 1 else 3
+            val rows = if (mode == FolderPrefs.MODE_ROW) 1 else 3
+            val gw = cols * s + (cols - 1) * g
+            val gh = rows * s + (rows - 1) * g
+            val x0 = (w - gw) / 2f
+            val y0 = (h - gh) / 2f
+            for (r in 0 until rows) for (c in 0 until cols) {
+                val x = x0 + c * (s + g)
+                val y = y0 + r * (s + g)
+                rect.set(x, y, x + s, y + s)
+                canvas.drawRoundRect(rect, 2.5f * d, 2.5f * d, dot)
+            }
+        }
+    }
+}

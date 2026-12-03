@@ -1,5 +1,6 @@
 package com.thunder.glass
 
+import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -244,6 +245,32 @@ object GlassEngine {
             if (saved >= 0) canvas.restoreToCount(saved)
         }
     }
+
+    /**
+     * Glass "Edit folder" sheet (name, live preview, size grid/row/column).
+     * [onDone] runs after the user taps the tick; read [folderEditedName] inside it. The chosen size is already saved
+     * ([folderSizeMode]) by then, so the host only has to re-arrange the folder content.
+     */
+    @JvmStatic
+    fun showFolderEditor(activity: Activity, folderId: Long, name: String?, itemCount: Int, onDone: Runnable): Boolean =
+        Guard.run(TAG, false) {
+            FolderEditSheet(activity, folderId, name ?: "", itemCount) { edited, _ ->
+                lastEditedName = edited
+                onDone.run()
+            }.show()
+            true
+        }
+
+    @Volatile
+    private var lastEditedName: String? = null
+
+    /** Name typed in the editor, valid inside the onDone callback. */
+    @JvmStatic
+    fun folderEditedName(): String? = lastEditedName
+
+    /** 0 = grid (stock layout), 1 = row (one row per page), 2 = column (one column per page). */
+    @JvmStatic
+    fun folderSizeMode(folderId: Long): Int = Guard.run(TAG, 0) { FolderPrefs.sizeMode(folderId) }
 
     // ------------------------------------------------------------------ View.draw underlay (patch View.draw)
 
