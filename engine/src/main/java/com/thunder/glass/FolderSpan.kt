@@ -9,7 +9,7 @@ import com.thunder.glass.internal.findField
 
 /**
  * Home-screen folder shapes that cover several grid cells:
- *   tile 3x3, big 2x2, row 3x1, column 1x2.
+ *   tile (3x3 icons in 2x2 cells), big 2x2, row 3x1, column 1x2.
  * Works on the launcher's own CellLayout / FolderInfo through reflection (names are not obfuscated in Launcher3),
  * so the engine needs no compile-time dependency on the launcher.
  */
@@ -26,14 +26,13 @@ internal object FolderSpan {
     const val ROW_EXTRA_W = BIG_EXTRA_W
 
     fun wantX(mode: Int) = when (mode) {
-        FolderPrefs.MODE_ROW, FolderPrefs.MODE_TILE -> 3
-        FolderPrefs.MODE_BIG -> 2
+        FolderPrefs.MODE_ROW -> 3
+        FolderPrefs.MODE_BIG, FolderPrefs.MODE_TILE -> 2
         else -> 1
     }
 
     fun wantY(mode: Int) = when (mode) {
-        FolderPrefs.MODE_TILE -> 3
-        FolderPrefs.MODE_COLUMN, FolderPrefs.MODE_BIG -> 2
+        FolderPrefs.MODE_COLUMN, FolderPrefs.MODE_BIG, FolderPrefs.MODE_TILE -> 2
         else -> 1
     }
 
