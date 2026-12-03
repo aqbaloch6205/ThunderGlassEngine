@@ -279,13 +279,24 @@ internal class FolderEditSheet(
             Color.rgb(240, 130, 60), Color.rgb(170, 40, 70), Color.rgb(120, 90, 200)
         )
 
+        /**
+         * Columns of a miniature. Same rule as GlassEngine.folderSlot: the home screen Row folder draws 4 icons side by
+         * side from 4 apps (3 icons + a 2x2 block of small ones from 5 apps), with fewer apps it keeps 3 slots.
+         */
+        private fun colsFor(mode: Int, isHome: Boolean) = when (mode) {
+            FolderPrefs.MODE_COLUMN -> 1
+            FolderPrefs.MODE_BIG -> 2
+            FolderPrefs.MODE_ROW -> if (isHome && count >= 4) 4 else 3
+            else -> 3
+        }
+
         fun setHome(mode: Int, animate: Boolean) = set(home, mode, animate)
 
         fun setOpen(mode: Int, animate: Boolean) = set(open, mode, animate)
 
         private fun set(m: Mini, mode: Int, animate: Boolean) {
             m.target = mode
-            val toCols = when (mode) { FolderPrefs.MODE_COLUMN -> 1f; FolderPrefs.MODE_BIG -> 2f; else -> 3f }
+            val toCols = colsFor(mode, m.isHome).toFloat()
             val toRows = when (mode) { FolderPrefs.MODE_ROW -> 1f; FolderPrefs.MODE_BIG -> 2f; else -> 3f }
             m.animator?.cancel()
             if (!animate) {
@@ -338,12 +349,12 @@ internal class FolderEditSheet(
             rect.set(left, top, left + pw, top + ph)
             canvas.drawRoundRect(rect, cell * 0.55f, cell * 0.55f, panel)
 
-            val tc = when (m.target) { FolderPrefs.MODE_COLUMN -> 1; FolderPrefs.MODE_BIG -> 2; else -> 3 }
+            val tc = colsFor(m.target, m.isHome)
             val tr = when (m.target) { FolderPrefs.MODE_ROW -> 1; FolderPrefs.MODE_BIG -> 2; else -> 3 }
             val slots = tc * tr
             val line = m.target != FolderPrefs.MODE_GRID
             if (m.isHome && line && count > slots) {
-                // more apps than slots: (slots - 1) normal icons + 4 small icons in the last slot, rest in the folder
+                // more apps than slots: (slots - 1) normal icons + 4 small icons in the last slot (Row: 3 + 4), rest in the folder
                 for (slot in 0 until slots - 1) drawTile(canvas, left, top, pad, cell, gap, tc, slot, slot)
                 val last = slots - 1
                 val sx = left + pad + (last % tc) * (cell + gap)
