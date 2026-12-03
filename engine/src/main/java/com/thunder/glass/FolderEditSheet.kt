@@ -92,7 +92,10 @@ internal class FolderEditSheet(
         })
 
         card.addView(buildHeader())
-        card.addView(buildNameField(initialName = nameInitial), lp(top = 14f))
+        card.addView(
+            buildNameField(initialName = nameInitial),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpi(56f)).apply { topMargin = dpi(14f) }
+        )
         preview = PreviewView(activity, itemCount, night).also {
             it.setHome(homeMode, false)
             it.setOpen(openMode, false)
@@ -165,13 +168,16 @@ internal class FolderEditSheet(
             hint = "Folder"
             setTextColor(textColor)
             setHintTextColor(subColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            minHeight = dpi(56f)
+            setIncludeFontPadding(false)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
             imeOptions = EditorInfo.IME_ACTION_DONE
             setSingleLine(true)
-            setPadding(dpi(16f), 0, dpi(16f), 0)
+            setPadding(dpi(18f), dpi(8f), dpi(18f), dpi(8f))
             background = GradientDrawable().apply {
-                cornerRadius = dp(14f)
+                cornerRadius = dp(18f)
                 setColor(fieldFill)
                 setStroke(dpi(1.5f), accent)
             }
@@ -181,7 +187,6 @@ internal class FolderEditSheet(
                 true
             }
         }
-        nameField.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpi(52f))
         return nameField
     }
 
@@ -241,7 +246,7 @@ internal class FolderEditSheet(
      */
     private class PreviewView(context: Context, private val count: Int, private val night: Boolean) : View(context) {
 
-        private class Mini {
+        private class Mini(val isHome: Boolean) {
             var cols = 3f
             var rows = 3f
             var target = FolderPrefs.MODE_GRID
@@ -257,8 +262,8 @@ internal class FolderEditSheet(
             textSize = 12f * resources.displayMetrics.scaledDensity
         }
         private val rect = RectF()
-        private val home = Mini()
-        private val open = Mini()
+        private val home = Mini(true)
+        private val open = Mini(false)
 
         private val palette = intArrayOf(
             Color.rgb(224, 64, 72), Color.rgb(46, 98, 190), Color.rgb(250, 250, 250),
@@ -325,11 +330,33 @@ internal class FolderEditSheet(
             rect.set(left, top, left + pw, top + ph)
             canvas.drawRoundRect(rect, cell * 0.55f, cell * 0.55f, panel)
 
-            val shown = when (m.target) {
-                FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN -> 3
-                else -> 9
-            }.coerceAtMost(maxOf(count, 1))
-            val perRow = if (m.target == FolderPrefs.MODE_COLUMN) 1 else 3
+            val line = m.target == FolderPrefs.MODE_ROW || m.target == FolderPrefs.MODE_COLUMN
+            val vertical = m.target == FolderPrefs.MODE_COLUMN
+            if (m.isHome && line && count > 3) {
+                // Home pill with more than 3 apps: 2 normal icons + 4 small icons (2x2) in the 3rd slot,
+                // the rest of the apps live in the opened folder.
+                for (slot in 0 until 2) {
+                    val x = if (vertical) left + pad else left + pad + slot * (cell + gap)
+                    val y = if (vertical) top + pad + slot * (cell + gap) else top + pad
+                    tile.color = palette[slot % palette.size]
+                    rect.set(x, y, x + cell, y + cell)
+                    canvas.drawRoundRect(rect, cell * 0.28f, cell * 0.28f, tile)
+                }
+                val sx = if (vertical) left + pad else left + pad + 2 * (cell + gap)
+                val sy = if (vertical) top + pad + 2 * (cell + gap) else top + pad
+                val mini = cell * 0.46f
+                val mg = cell * 0.08f
+                for (k in 0 until 4) {
+                    val x = sx + (k % 2) * (mini + mg)
+                    val y = sy + (k / 2) * (mini + mg)
+                    tile.color = palette[(k + 2) % palette.size]
+                    rect.set(x, y, x + mini, y + mini)
+                    canvas.drawRoundRect(rect, mini * 0.28f, mini * 0.28f, tile)
+                }
+                return
+            }
+            val shown = (if (line) 3 else 9).coerceAtMost(maxOf(count, 1))
+            val perRow = if (vertical) 1 else 3
             for (i in 0 until shown) {
                 val x = left + pad + (i % perRow) * (cell + gap)
                 val y = top + pad + (i / perRow) * (cell + gap)

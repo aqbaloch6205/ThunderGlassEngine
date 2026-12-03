@@ -305,7 +305,7 @@ object GlassEngine {
     @JvmStatic
     fun folderSizeMode(folderId: Long): Int = Guard.run(TAG, 0) { FolderPrefs.sizeMode(folderId) }
 
-    /** HOME SCREEN folder icon: 0 = 3x3 square, 1 = 1x3 wide pill (3 icons), 2 = 3x1 tall pill (3 icons). */
+    /** HOME SCREEN folder icon: 0 = 3x3 square, 1 = wide pill, 2 = tall pill. Pills show 3 apps, or 2 apps + 4 small icons when the folder has more than 3. */
     @JvmStatic
     fun folderHomeMode(folderId: Long): Int = Guard.run(TAG, 0) { FolderPrefs.homeMode(folderId) }
 
