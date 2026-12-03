@@ -188,10 +188,7 @@ object GlassEngine {
         clip: Path?
     ): Boolean = drawFolderIcon(view, canvas, style, previewSize, scale, offsetX, offsetY, scaledRadius, clip, 0)
 
-    /**
-     * Same as above plus the folder's home mode (0 grid = square, 1 row = wide pill, 2 column = tall pill).
-     * Only the rounded-square style (1) changes shape; the pill is centred inside the normal icon box.
-     */
+    /** Same as above plus the folder's home mode (0 grid = square, 1 row = wide pill, 2 column = tall pill). */
     @JvmStatic
     fun drawFolderIcon(
         view: View,
@@ -204,6 +201,26 @@ object GlassEngine {
         scaledRadius: Int,
         clip: Path?,
         homeMode: Int
+    ): Boolean = drawFolderIcon(view, canvas, style, previewSize, scale, offsetX, offsetY, scaledRadius, clip, homeMode, 0)
+
+    /**
+     * Same as above plus [extraPx]: how much longer than one cell the pill is (the folder spans 2 cells).
+     * Only the rounded-square style (1) changes shape; a column pill grows downwards, a row pill grows both ways
+     * (the preview is centred in the wider view).
+     */
+    @JvmStatic
+    fun drawFolderIcon(
+        view: View,
+        canvas: Canvas,
+        style: Int,
+        previewSize: Int,
+        scale: Float,
+        offsetX: Int,
+        offsetY: Int,
+        scaledRadius: Int,
+        clip: Path?,
+        homeMode: Int,
+        extraPx: Int
     ): Boolean = Guard.run(TAG, false) {
         init(view)
         if (!GlassConfig.active(PrefKeys.FOLDER)) return@run false
@@ -219,14 +236,22 @@ object GlassEngine {
             top = offsetY + inset
             width = size
             height = size
-            radius = previewSize * 0.15f
+            var r = previewSize * 0.15f
+            val extra = extraPx.coerceAtLeast(0).toFloat()
+            val thick = if (extra > 0f) HOME_PILL_THICKNESS_TALL else HOME_PILL_THICKNESS
             if (homeMode == FolderPrefs.MODE_COLUMN) {
-                width = size * HOME_PILL_THICKNESS
+                width = size * thick
                 left += (size - width) / 2f
+                height = size + extra
+                if (extra > 0f) r = width * 0.4f
             } else if (homeMode == FolderPrefs.MODE_ROW) {
-                height = size * HOME_PILL_THICKNESS
+                height = size * thick
                 top += (size - height) / 2f
+                width = size + extra
+                left -= extra / 2f
+                if (extra > 0f) r = height * 0.4f
             }
+            radius = r
         } else {
             val size = scaledRadius * 2f
             left = offsetX.toFloat()
@@ -240,6 +265,20 @@ object GlassEngine {
 
     /** Short side of the home-screen pill, as a fraction of the icon box. */
     private const val HOME_PILL_THICKNESS = 0.36f
+
+    /** Short side when the pill spans 2 cells (icons are bigger there). */
+    private const val HOME_PILL_THICKNESS_TALL = 0.56f
+
+    /** Extra pill length in px (0 when the folder is 1x1), read from the folder view and its FolderInfo. */
+    @JvmStatic
+    fun folderExtraPx(view: View?): Int = Guard.run(TAG, 0) { FolderSpan.extraPx(view) }
+
+    /**
+     * Gives the folder 2 cells when its home look is a pill (column 1x2, row 2x1, grid 1x1) and re-places it in the
+     * CellLayout. Returns true if span / position changed: then save [info] with IModelWriter.updateItemInDatabase.
+     */
+    @JvmStatic
+    fun applyFolderSpan(icon: View, info: Any): Boolean = Guard.run(TAG, false) { FolderSpan.apply(icon, info) }
 
     /**
      * Open folder panel (Launcher3 Folder.dispatchDraw). Uses the view's own background corner radius.
