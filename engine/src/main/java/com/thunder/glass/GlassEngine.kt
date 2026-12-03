@@ -406,8 +406,8 @@ object GlassEngine {
     // Big folder (2x2) look, as fractions of the tile: icon size, slot pitch; Y stretch for tiles taller than wide
     private const val BIG_ICON_RATIO = 0.36f
     // 3x3 tile (2x2 cells) look: icon size and gap as fractions of the tile (3 icons + 2 gaps + margins = 1)
-    private const val GRID_ICON_RATIO = 0.27f
-    private const val GRID_GAP_RATIO = 0.05f
+    private const val GRID_ICON_RATIO = 0.29f
+    private const val GRID_GAP_RATIO = 0.03f
     private const val BIG_GAP_RATIO = 0.075f // gap between the big-folder icons, x tile size
     // drawn icon size / asked icon size on the device (0.89 measured); raise it if icons come out too big
     private const val BIG_RENDER_FACTOR = 0.89f
