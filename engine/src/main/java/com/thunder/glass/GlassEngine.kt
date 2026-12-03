@@ -299,7 +299,8 @@ object GlassEngine {
 
     /**
      * Open folder footer: arrows and page dots white (active dot solid, inactive dot 50%).
-     * Call at the end of Folder.onFinishInflate with mLeftArrow, mRightArrow, mPageIndicator (any may be null).
+     * Call with mLeftArrow, mRightArrow, mPageIndicator (any may be null); safe to call repeatedly.
+     * Arrows: image tint + colour filter, and any Paint / colour int field of a self-drawing arrow view.
      */
     @JvmStatic
     fun styleFolderIndicators(left: View?, right: View?, dots: View?) {
@@ -307,31 +308,57 @@ object GlassEngine {
             val white = Color.WHITE
             val dim = Color.argb(128, 255, 255, 255)
             for (a in arrayOf(left, right)) {
-                (a as? android.widget.ImageView)?.setColorFilter(white, android.graphics.PorterDuff.Mode.SRC_IN)
+                if (a == null) continue
+                (a as? android.widget.ImageView)?.let {
+                    it.imageTintList = android.content.res.ColorStateList.valueOf(white)
+                    it.setColorFilter(white, android.graphics.PorterDuff.Mode.SRC_IN)
+                }
+                recolorFields(a, white, dim, false)
+                a.invalidate()
             }
             if (dots != null) {
-                var c: Class<*>? = dots.javaClass
-                while (c != null) {
-                    for (f in c.declaredFields) {
-                        try {
-                            if (f.type == Int::class.javaPrimitiveType) {
-                                val n = f.name.lowercase()
-                                val v = when {
-                                    n.contains("inactive") -> dim
-                                    n.contains("active") -> white
-                                    else -> continue
-                                }
-                                f.isAccessible = true
-                                f.setInt(dots, v)
-                            }
-                        } catch (_: Throwable) {
-                        }
-                    }
-                    c = c.superclass
-                }
+                recolorFields(dots, white, dim, true)
                 dots.invalidate()
             }
         }
+    }
+
+    private fun recolorFields(v: View, white: Int, dim: Int, dots: Boolean) {
+        var c: Class<*>? = v.javaClass
+        while (c != null && c != View::class.java) {
+            for (f in c.declaredFields) {
+                try {
+                    if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+                    val n = f.name.lowercase()
+                    if (f.type == Int::class.javaPrimitiveType) {
+                        val col = when {
+                            n.contains("inactive") -> dim
+                            n.contains("color") || n.contains("active") || n.contains("tint") -> white
+                            else -> continue
+                        }
+                        f.isAccessible = true
+                        f.setInt(v, col)
+                    } else if (!dots && f.type == android.graphics.Paint::class.java) {
+                        f.isAccessible = true
+                        (f.get(v) as? android.graphics.Paint)?.let { it.color = white; it.colorFilter = null }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            c = c.superclass
+        }
+    }
+
+    /** Number of preview icons of a closed folder that open their app directly; the rest (small icons) open the folder. */
+    @JvmStatic
+    fun folderDirectCount(mode: Int, count: Int): Int {
+        val slots = when (mode) {
+            FolderPrefs.MODE_COLUMN -> 3
+            FolderPrefs.MODE_ROW -> if (count >= 4) 4 else 3
+            FolderPrefs.MODE_BIG -> 4
+            else -> 9
+        }
+        return if (count > slots) slots - 1 else count
     }
 
     /**
