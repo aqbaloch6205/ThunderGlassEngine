@@ -188,7 +188,7 @@ object GlassEngine {
         clip: Path?
     ): Boolean = drawFolderIcon(view, canvas, style, previewSize, scale, offsetX, offsetY, scaledRadius, clip, 0)
 
-    /** Same as above plus the folder's home mode (0 grid = square, 1 row = wide pill, 2 column = tall pill). */
+    /** Same as above plus the folder's home mode (0 grid, 1 row, 2 column, 3 big). */
     @JvmStatic
     fun drawFolderIcon(
         view: View,
@@ -201,12 +201,12 @@ object GlassEngine {
         scaledRadius: Int,
         clip: Path?,
         homeMode: Int
-    ): Boolean = drawFolderIcon(view, canvas, style, previewSize, scale, offsetX, offsetY, scaledRadius, clip, homeMode, 0)
+    ): Boolean = drawFolderIcon(view, canvas, style, previewSize, scale, offsetX, offsetY, scaledRadius, clip, homeMode, 0, 0)
 
     /**
-     * Same as above plus [extraPx]: how much longer than one cell the pill is (the folder spans 2 cells).
-     * Only the rounded-square style (1) changes shape; a column pill grows downwards, a row pill grows both ways
-     * (the preview is centred in the wider view).
+     * Same as above plus [extraX] / [extraY]: how much wider / taller than one cell the folder is (it spans several
+     * cells). The preview square sits at the top and is centred horizontally in the view, so the shape grows
+     * downwards and to both sides. Only the rounded-square style (1) changes shape.
      */
     @JvmStatic
     fun drawFolderIcon(
@@ -220,7 +220,8 @@ object GlassEngine {
         scaledRadius: Int,
         clip: Path?,
         homeMode: Int,
-        extraPx: Int
+        extraX: Int,
+        extraY: Int
     ): Boolean = Guard.run(TAG, false) {
         init(view)
         if (!GlassConfig.active(PrefKeys.FOLDER)) return@run false
@@ -237,19 +238,13 @@ object GlassEngine {
             width = size
             height = size
             var r = previewSize * 0.15f
-            val extra = extraPx.coerceAtLeast(0).toFloat()
-            val thick = if (extra > 0f) HOME_PILL_THICKNESS_TALL else HOME_PILL_THICKNESS
-            if (homeMode == FolderPrefs.MODE_COLUMN) {
-                width = size * thick
-                left += (size - width) / 2f
-                height = size + extra
-                if (extra > 0f) r = width * 0.4f
-            } else if (homeMode == FolderPrefs.MODE_ROW) {
-                height = size * thick
-                top += (size - height) / 2f
-                width = size + extra
-                left -= extra / 2f
-                if (extra > 0f) r = height * 0.4f
+            if (homeMode != FolderPrefs.MODE_GRID) {
+                val ex = extraX.coerceAtLeast(0).toFloat()
+                val ey = extraY.coerceAtLeast(0).toFloat()
+                width = size + ex
+                height = size + ey
+                left -= ex / 2f
+                r = if (homeMode == FolderPrefs.MODE_BIG) size * 0.35f else minOf(width, height) * 0.5f
             }
             radius = r
         } else {
@@ -263,22 +258,73 @@ object GlassEngine {
         drawFolderGlass(view, canvas, left, top, width, height, radius, clip)
     }
 
-    /** Short side of the home-screen pill, as a fraction of the icon box. */
-    private const val HOME_PILL_THICKNESS = 0.36f
-
-    /** Short side when the pill spans 2 cells (icons are bigger there). */
-    private const val HOME_PILL_THICKNESS_TALL = 0.56f
-
-    /** Extra pill length in px (0 when the folder is 1x1), read from the folder view and its FolderInfo. */
+    /** Extra width / height (px) of a multi-cell folder, read from the folder view and its FolderInfo. */
     @JvmStatic
-    fun folderExtraPx(view: View?): Int = Guard.run(TAG, 0) { FolderSpan.extraPx(view) }
+    fun folderExtraX(view: View?): Int = Guard.run(TAG, 0) { FolderSpan.extraX(view) }
+
+    @JvmStatic
+    fun folderExtraY(view: View?): Int = Guard.run(TAG, 0) { FolderSpan.extraY(view) }
+
+    /** Keeps the folder name under a multi-cell shape (call at the start of FolderIcon.dispatchDraw). */
+    @JvmStatic
+    fun positionFolderLabel(view: View) {
+        Guard.run(TAG, Unit) { FolderSpan.placeLabel(view) }
+    }
 
     /**
-     * Gives the folder 2 cells when its home look is a pill (column 1x2, row 2x1, grid 1x1) and re-places it in the
-     * CellLayout. Returns true if span / position changed: then save [info] with IModelWriter.updateItemInDatabase.
+     * Gives the folder its cells for the chosen home look (grid 1x1, big 2x2, row 3x1, column 1x2) and re-places it in
+     * the CellLayout. Returns true if span / position changed: then save [info] with IModelWriter.updateItemInDatabase.
      */
     @JvmStatic
     fun applyFolderSpan(icon: View, info: Any): Boolean = Guard.run(TAG, false) { FolderSpan.apply(icon, info) }
+
+    /** How many apps the closed folder draws: slots, or (slots - 1) normal icons + 4 small ones when there are more apps. */
+    @JvmStatic
+    fun folderMaxPreview(mode: Int, count: Int): Int {
+        val slots = when (mode) {
+            FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN -> 3
+            FolderPrefs.MODE_BIG -> 4
+            else -> return 9
+        }
+        return if (count > slots) slots - 1 + 4 else slots
+    }
+
+    /**
+     * Position and scale of preview item [index] for the multi-cell look. [avail] = preview square, [extraX]/[extraY] =
+     * extra cells, [icon] = intrinsic icon size. Writes x, y (top-left, relative to the preview square) and scale to [out].
+     * Icons are 0.7 of their slot; with more apps than slots the last slot holds a 2x2 block of small icons.
+     */
+    @JvmStatic
+    fun folderSlot(
+        mode: Int, index: Int, numItems: Int,
+        avail: Float, extraX: Float, extraY: Float, icon: Float, out: FloatArray
+    ) {
+        val cols = when (mode) { FolderPrefs.MODE_ROW -> 3; FolderPrefs.MODE_BIG -> 2; else -> 1 }
+        val rows = when (mode) { FolderPrefs.MODE_COLUMN -> 3; FolderPrefs.MODE_BIG -> 2; else -> 1 }
+        val slots = cols * rows
+        val slotW = (avail + extraX) / cols
+        val slotH = (avail + extraY) / rows
+        val c = 0.7f * minOf(slotW, slotH)
+        var slot = index
+        var mini = -1
+        if (numItems > slots && index >= slots - 1) {
+            slot = slots - 1
+            mini = (index - (slots - 1)).coerceIn(0, 3)
+        }
+        val cx = -extraX / 2f + ((slot % cols) + 0.5f) * slotW
+        val cy = ((slot / cols) + 0.5f) * slotH
+        var x = cx - c / 2f
+        var y = cy - c / 2f
+        var size = c
+        if (mini >= 0) {
+            x += (mini % 2) * 0.54f * c
+            y += (mini / 2) * 0.54f * c
+            size = 0.46f * c
+        }
+        out[0] = x
+        out[1] = y
+        out[2] = if (icon > 0f) size / icon else 1f
+    }
 
     /**
      * Open folder panel (Launcher3 Folder.dispatchDraw). Uses the view's own background corner radius.
@@ -344,7 +390,7 @@ object GlassEngine {
     @JvmStatic
     fun folderSizeMode(folderId: Long): Int = Guard.run(TAG, 0) { FolderPrefs.sizeMode(folderId) }
 
-    /** HOME SCREEN folder icon: 0 = 3x3 square, 1 = wide pill, 2 = tall pill. Pills show 3 apps, or 2 apps + 4 small icons when the folder has more than 3. */
+    /** HOME SCREEN folder icon: 0 = 3x3 square (1 cell), 1 = row (3x1 cells), 2 = column (1x2 cells), 3 = big (2x2 cells). */
     @JvmStatic
     fun folderHomeMode(folderId: Long): Int = Guard.run(TAG, 0) { FolderPrefs.homeMode(folderId) }
 

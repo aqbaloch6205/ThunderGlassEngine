@@ -16,13 +16,16 @@ internal object FolderPrefs {
     const val MODE_ROW = 1
     const val MODE_COLUMN = 2
 
+    /** Home screen only: big 2x2-cell folder (3 apps + 4 small icons). */
+    const val MODE_BIG = 3
+
     private const val FILE = "thunder_glass_folders"
 
     private fun prefs(context: Context? = null) =
         (context ?: HostApplication.get())?.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    private fun read(key: String, context: Context?): Int =
-        prefs(context)?.getInt(key, MODE_GRID)?.coerceIn(MODE_GRID, MODE_COLUMN) ?: MODE_GRID
+    private fun read(key: String, context: Context?, max: Int): Int =
+        prefs(context)?.getInt(key, MODE_GRID)?.coerceIn(MODE_GRID, max) ?: MODE_GRID
 
     private fun write(context: Context, key: String, mode: Int) {
         prefs(context)?.edit()?.apply {
@@ -31,12 +34,12 @@ internal object FolderPrefs {
     }
 
     /** Opened folder layout. */
-    fun sizeMode(folderId: Long, context: Context? = null): Int = read("size_$folderId", context)
+    fun sizeMode(folderId: Long, context: Context? = null): Int = read("size_$folderId", context, MODE_COLUMN)
 
     fun setSizeMode(context: Context, folderId: Long, mode: Int) = write(context, "size_$folderId", mode)
 
     /** Closed (home screen) folder look. */
-    fun homeMode(folderId: Long, context: Context? = null): Int = read("home_$folderId", context)
+    fun homeMode(folderId: Long, context: Context? = null): Int = read("home_$folderId", context, MODE_BIG)
 
     fun setHomeMode(context: Context, folderId: Long, mode: Int) = write(context, "home_$folderId", mode)
 }

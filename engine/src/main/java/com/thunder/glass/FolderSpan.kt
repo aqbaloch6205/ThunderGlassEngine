@@ -8,8 +8,8 @@ import com.thunder.glass.internal.field
 import com.thunder.glass.internal.findField
 
 /**
- * Makes a home-screen folder take 2 grid cells when its home look is a pill:
- * column = 1 wide x 2 tall, row = 2 wide x 1 tall, grid = 1x1.
+ * Home-screen folder shapes that cover several grid cells:
+ *   grid (stock) 1x1, big 2x2, row 3x1, column 1x2.
  * Works on the launcher's own CellLayout / FolderInfo through reflection (names are not obfuscated in Launcher3),
  * so the engine needs no compile-time dependency on the launcher.
  */
@@ -17,23 +17,45 @@ internal object FolderSpan {
 
     private const val CONTAINER_DESKTOP = -100
 
-    /** Desired span for a home mode. */
-    private fun wantX(mode: Int) = if (mode == FolderPrefs.MODE_ROW) 2 else 1
-    private fun wantY(mode: Int) = if (mode == FolderPrefs.MODE_COLUMN) 2 else 1
+    fun wantX(mode: Int) = when (mode) {
+        FolderPrefs.MODE_ROW -> 3
+        FolderPrefs.MODE_BIG -> 2
+        else -> 1
+    }
 
-    /** Extra length (px) of the pill beyond one cell, measured from the view itself. 0 when the folder is 1x1. */
-    fun extraPx(view: View?): Int {
+    fun wantY(mode: Int) = when (mode) {
+        FolderPrefs.MODE_COLUMN, FolderPrefs.MODE_BIG -> 2
+        else -> 1
+    }
+
+    private fun modeOf(info: Any?): Int {
+        val id = info.field("id") as? Int ?: return FolderPrefs.MODE_GRID
+        return FolderPrefs.homeMode(id.toLong())
+    }
+
+    /** Extra width (px) of the shape beyond one cell: (spanX - 1) cells. 0 when the folder is 1 cell wide. */
+    fun extraX(view: View?): Int {
         val v = view ?: return 0
         val info = v.tag ?: return 0
-        val id = info.field("id") as? Int ?: return 0
-        val mode = FolderPrefs.homeMode(id.toLong())
+        if (modeOf(info) == FolderPrefs.MODE_GRID) return 0
         val sx = info.field("spanX") as? Int ?: 1
+        return if (sx > 1 && v.width > 0) v.width * (sx - 1) / sx else 0
+    }
+
+    /** Extra height (px) of the shape beyond one cell: (spanY - 1) cells. */
+    fun extraY(view: View?): Int {
+        val v = view ?: return 0
+        val info = v.tag ?: return 0
+        if (modeOf(info) == FolderPrefs.MODE_GRID) return 0
         val sy = info.field("spanY") as? Int ?: 1
-        return when {
-            mode == FolderPrefs.MODE_COLUMN && sy > 1 && v.height > 0 -> v.height * (sy - 1) / sy
-            mode == FolderPrefs.MODE_ROW && sx > 1 && v.width > 0 -> v.width * (sx - 1) / sx
-            else -> 0
-        }
+        return if (sy > 1 && v.height > 0) v.height * (sy - 1) / sy else 0
+    }
+
+    /** The folder name sits under the shape, not in the middle of it. */
+    fun placeLabel(view: View) {
+        val label = view.field("mFolderName") as? View ?: return
+        val ty = extraY(view).toFloat()
+        if (label.translationY != ty) label.translationY = ty
     }
 
     /**
@@ -41,8 +63,7 @@ internal object FolderSpan {
      * Returns true when the span / position changed (the caller then saves [info] to the database).
      */
     fun apply(icon: View, info: Any): Boolean {
-        val id = info.field("id") as? Int ?: return false
-        val mode = FolderPrefs.homeMode(id.toLong())
+        val mode = modeOf(info)
         val wx = wantX(mode)
         val wy = wantY(mode)
         val curX = info.field("spanX") as? Int ?: 1
@@ -58,12 +79,11 @@ internal object FolderSpan {
         val countX = layout.call("getCountX") as? Int ?: return false
         val countY = layout.call("getCountY") as? Int ?: return false
 
-        // free the old cells, then look for a free rectangle of the new size
+        // free the old cells, then look for a free rectangle of the new size that still covers the old top-left cell
         layout.call("markCellsAsUnoccupiedForView", icon)
         val candidates = ArrayList<IntArray>()
-        candidates += intArrayOf(cx, cy)
-        if (wy > 1) candidates += intArrayOf(cx, cy - 1)
-        if (wx > 1) candidates += intArrayOf(cx - 1, cy)
+        for (dy in 0 until wy) for (dx in 0 until wx) candidates += intArrayOf(cx - dx, cy - dy)
+        candidates.sortBy { Math.abs(it[0] - cx) + Math.abs(it[1] - cy) }
         var chosen: IntArray? = null
         for (c in candidates) {
             val x = c[0]
