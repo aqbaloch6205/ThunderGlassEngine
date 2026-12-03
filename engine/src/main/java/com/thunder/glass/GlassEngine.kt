@@ -313,7 +313,7 @@ object GlassEngine {
         val slots = cols * rows
         val tileW = avail + extraX
         val tileH = avail + extraY
-        val pad = TILE_PAD * minOf(tileW, tileH)
+        val pad = (if (mode == FolderPrefs.MODE_COLUMN) TILE_PAD_COLUMN else TILE_PAD) * minOf(tileW, tileH)
         val slotW = (tileW - 2f * pad) / cols
         val slotH = (tileH - 2f * pad) / rows
         // Big folder that is not full: bigger icons that fill the slots, so there is less empty space around them
@@ -321,6 +321,7 @@ object GlassEngine {
         val iconK = when {
             fewBig -> TILE_ICON_BIG_FEW
             mode == FolderPrefs.MODE_BIG -> TILE_ICON_BIG
+            mode == FolderPrefs.MODE_COLUMN -> TILE_ICON_COLUMN
             else -> TILE_ICON
         }
         var c = iconK * minOf(slotW, slotH)
@@ -336,15 +337,17 @@ object GlassEngine {
         // a Big folder that is not full (4 apps or fewer) looks loose: tighter pitch so the icons sit together
         val loose = fewBig
         val pitchGap = if (loose) TILE_GAP_BIG_FEW else gap
-        var pitchX = minOf(slotW, c * pitchGap)
+        // Row: the pitch is not limited by the slot width (the tile is trimmed narrower), so icons keep their spacing
+        var pitchX = if (mode == FolderPrefs.MODE_ROW) c * pitchGap else minOf(slotW, c * pitchGap)
         var pitchY = minOf(slotH, c * pitchGap)
         if (mode == FolderPrefs.MODE_BIG) {
-            // HyperOS-style 2x2 tile: icon = 38% of the tile, slot pitch = 45.6%, so margin ~9% on every side and a
-            // small gap between icons (measured from the reference folder). Tall tiles get a slightly taller pitch.
+            // 2x2 tile: icon = BIG_ICON_RATIO of the tile, fixed gap between icons. The Y pitch is derived so the margin
+            // is the SAME on all four sides (the tile is a bit taller than wide, so the rows spread a little more).
             val ref = minOf(tileW, tileH)
             c = BIG_ICON_RATIO * ref
-            pitchX = BIG_PITCH_RATIO * ref
-            pitchY = minOf(BIG_PITCH_RATIO * ref * BIG_PITCH_Y_STRETCH, slotH)
+            pitchX = c + BIG_GAP_RATIO * ref
+            val marginX = (tileW - pitchX - c) / 2f
+            pitchY = maxOf(pitchX, tileH - 2f * marginX - c)
         }
         val centreX = -extraX / 2f + tileW / 2f
         val centreY = tileH / 2f
@@ -358,21 +361,29 @@ object GlassEngine {
             y += (mini / 2) * 0.54f * c
             size = 0.46f * c
         }
-        out[0] = x
-        out[1] = y
         // measured on device: Big folder icons are drawn about 11% smaller than the scale asked for, so ask for more
         val k = if (mode == FolderPrefs.MODE_BIG) 1f / BIG_RENDER_FACTOR else 1f
+        // the bigger asked box is anchored at its top-left, so the visible icon sat (k-1)/2 right and down of where it
+        // should be (that was the extra padding on top / left). Move the box back so the visible icon is centred.
+        x -= size * (k - 1f) / 2f
+        y -= size * (k - 1f) / 2f
+        out[0] = x
+        out[1] = y
         out[2] = if (icon > 0f) size / icon * k else 1f
     }
 
     // tile look constants (taken from the old folder_tile_fix FolderIcon)
     private const val TILE_PAD = 0.07f
+    // Column (1x3) folder: smaller inner padding and bigger icons, so left/right space is not much more than top/bottom
+    private const val TILE_PAD_COLUMN = 0.05f
+    private const val TILE_ICON_COLUMN = 0.92f
     private const val TILE_ICON = 0.86f
     private const val TILE_ICON_WIDE = 0.96f
     // icon size in a Big folder with more than 4 apps (3 icons + 4 small); bigger = less empty space around the icons
     private const val TILE_ICON_BIG = 0.94f
     // Big folder (2x2) look, as fractions of the tile: icon size, slot pitch; Y stretch for tiles taller than wide
-    private const val BIG_ICON_RATIO = 0.38f
+    private const val BIG_ICON_RATIO = 0.35f // was 0.38 (icons a bit smaller)
+    private const val BIG_GAP_RATIO = 0.09f // gap between the big-folder icons, x tile size
     // drawn icon size / asked icon size on the device (0.89 measured); raise it if icons come out too big
     private const val BIG_RENDER_FACTOR = 0.89f
     private const val BIG_PITCH_RATIO = 0.456f
@@ -384,7 +395,7 @@ object GlassEngine {
     // Big folder with 4 apps or fewer: smaller pitch = icons closer together (1.30 = icons fill the slots)
     private const val TILE_GAP_BIG_FEW = 1.30f
     private const val TILE_GAP_COLUMN = 1.25f
-    private const val TILE_GAP_ROW = 1.35f
+    private const val TILE_GAP_ROW = 1.40f
     private const val TILE_R_BIG = 0.35f
     private const val TILE_R_COLUMN = 0.38f
     // Row (3x1) folder corner radius; 0.38 = same as Column. Bigger = rounder, 0.5+ becomes a full pill again

@@ -18,9 +18,11 @@ internal object FolderSpan {
     private const val CONTAINER_DESKTOP = -100
 
     // Big folder shape tuning: extra width = this x one cell width, extra height is multiplied by the trim
-    private const val BIG_EXTRA_W = 0.15f
+    private const val BIG_EXTRA_W = 0.27f
     private const val BIG_HEIGHT_TRIM = 1.0f // 1.0 = full height (same as old crDroid tile)
-    private const val COLUMN_EXTRA_W = 0.06f // x one cell width
+    private const val COLUMN_EXTRA_W = 0.0f
+    // Row (3x1) folder is this x one cell width NARROWER than its 3 cells, so left/right space is close to top/bottom
+    private const val ROW_TRIM_W = 0.25f // x one cell width
 
     fun wantX(mode: Int) = when (mode) {
         FolderPrefs.MODE_ROW -> 3
@@ -53,7 +55,8 @@ internal object FolderSpan {
         // Column (1 cell wide) is still a bit wider than one cell so it matches the old crDroid size
         if (sx <= 1) return if (mode == FolderPrefs.MODE_COLUMN) (v.width * COLUMN_EXTRA_W).toInt() else 0
         val cells = minOf(sx, wantX(mode))
-        val base = v.width / sx * (cells - 1)
+        var base = v.width / sx * (cells - 1)
+        if (mode == FolderPrefs.MODE_ROW) base -= (v.width / sx * ROW_TRIM_W).toInt()
         // Big (2x2) tile is a bit wider than its two cells so it looks less tall (spreads into the column gap)
         return if (mode == FolderPrefs.MODE_BIG) base + (v.width / sx * BIG_EXTRA_W).toInt() else base
     }
