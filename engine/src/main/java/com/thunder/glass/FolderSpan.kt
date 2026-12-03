@@ -58,7 +58,11 @@ internal object FolderSpan {
         val sy = info.field("spanY") as? Int ?: 1
         if (sy <= 1 || v.height <= 0) return 0
         val cells = minOf(sy, wantY(mode))
-        // the tile fills every occupied row, like the old folder tile: Big / Column / neighbours all end on the same line
+        // the tile fills every occupied row, like the old folder tile: Big / Column / neighbours all end on the same line.
+        // View height = sy * cellH + (sy - 1) * gap, so one extra row = (height - cellH) / (sy - 1). Dividing height by sy
+        // lost half of the row gap, which made a column folder shorter than two stacked apps.
+        val cellH = ((v.parent as? ViewGroup)?.parent).call("getCellHeight") as? Int ?: 0
+        if (cellH in 1 until v.height) return (v.height - cellH) * (cells - 1) / (sy - 1)
         return v.height / sy * (cells - 1)
     }
 

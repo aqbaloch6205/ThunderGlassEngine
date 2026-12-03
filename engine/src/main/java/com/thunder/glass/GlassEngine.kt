@@ -326,8 +326,11 @@ object GlassEngine {
         }
         // icons sit close together (cap on the slot pitch) and the block is centred in the tile
         val gap = when (mode) { FolderPrefs.MODE_BIG -> TILE_GAP_BIG; FolderPrefs.MODE_COLUMN -> TILE_GAP_COLUMN; else -> TILE_GAP_ROW }
-        val pitchX = minOf(slotW, c * gap)
-        val pitchY = minOf(slotH, c * gap)
+        // a Big folder that is not full (4 apps or fewer) looks loose: tighter pitch so the icons sit together
+        val loose = mode == FolderPrefs.MODE_BIG && numItems <= slots
+        val pitchGap = if (loose) TILE_GAP_BIG_FEW else gap
+        val pitchX = minOf(slotW, c * pitchGap)
+        val pitchY = minOf(slotH, c * pitchGap)
         val centreX = -extraX / 2f + tileW / 2f
         val centreY = tileH / 2f
         val cx = centreX + ((slot % cols) - (cols - 1) / 2f) * pitchX
@@ -351,6 +354,8 @@ object GlassEngine {
     private const val TILE_ICON_WIDE = 0.96f
     // slot pitch = icon size x this (smaller = icons closer together); corner radius = this x one-cell size
     private const val TILE_GAP_BIG = 1.25f
+    // Big folder with 4 apps or fewer: smaller pitch = icons closer together (try 1.05 .. 1.20)
+    private const val TILE_GAP_BIG_FEW = 1.12f
     private const val TILE_GAP_COLUMN = 1.25f
     private const val TILE_GAP_ROW = 1.35f
     private const val TILE_R_BIG = 0.35f
