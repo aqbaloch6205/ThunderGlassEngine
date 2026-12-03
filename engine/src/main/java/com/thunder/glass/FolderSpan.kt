@@ -26,12 +26,13 @@ internal object FolderSpan {
     const val ROW_EXTRA_W = BIG_EXTRA_W
 
     fun wantX(mode: Int) = when (mode) {
-        FolderPrefs.MODE_ROW -> 3
+        FolderPrefs.MODE_ROW, FolderPrefs.MODE_GRID -> 3
         FolderPrefs.MODE_BIG -> 2
         else -> 1
     }
 
     fun wantY(mode: Int) = when (mode) {
+        FolderPrefs.MODE_GRID -> 3
         FolderPrefs.MODE_COLUMN, FolderPrefs.MODE_BIG -> 2
         else -> 1
     }
@@ -50,7 +51,6 @@ internal object FolderSpan {
         val v = view ?: return 0
         val info = v.tag ?: return 0
         val mode = modeOf(info)
-        if (mode == FolderPrefs.MODE_GRID) return 0
         val sx = info.field("spanX") as? Int ?: 1
         if (v.width <= 0) return 0
         // Column (1 cell wide) is still a bit wider than one cell so it matches the old crDroid size
@@ -63,7 +63,8 @@ internal object FolderSpan {
         val base = step * (cells - 1)
         // Row and Big tiles overhang their cells by the same amount, so their left / right edges line up with each other
         if (mode == FolderPrefs.MODE_ROW) return (base + step * ROW_EXTRA_W).toInt()
-        return if (mode == FolderPrefs.MODE_BIG) (base + step * BIG_EXTRA_W).toInt() else base.toInt()
+        // Grid (3x3 cells) gets the same side overhang as Big, so the edges line up
+        return if (mode == FolderPrefs.MODE_BIG || mode == FolderPrefs.MODE_GRID) (base + step * BIG_EXTRA_W).toInt() else base.toInt()
     }
 
     /** Extra height (px) of the shape beyond one cell (same rule as [extraX]). */
@@ -71,7 +72,6 @@ internal object FolderSpan {
         val v = view ?: return 0
         val info = v.tag ?: return 0
         val mode = modeOf(info)
-        if (mode == FolderPrefs.MODE_GRID) return 0
         val sy = info.field("spanY") as? Int ?: 1
         if (sy <= 1 || v.height <= 0) return 0
         val cells = minOf(sy, wantY(mode))
@@ -83,7 +83,7 @@ internal object FolderSpan {
         else v.height / sy * (cells - 1)
         // Big (2x2) tile is square like the HyperOS one: never taller than it is wide (the preview square is the same
         // size on both axes, so equal extra = equal side). The folder name then sits right under the shape.
-        return if (mode == FolderPrefs.MODE_BIG) minOf(base, extraX(v)) else base
+        return if (mode == FolderPrefs.MODE_BIG || mode == FolderPrefs.MODE_GRID) minOf(base, extraX(v)) else base
     }
 
     /** The folder name sits under the shape, not in the middle of it. */
@@ -131,7 +131,8 @@ internal object FolderSpan {
         }
         if (chosen == null) {
             layout.call("markCellsAsOccupiedForView", icon)
-            try {
+            // Grid is the default look of every folder: stay 1x1 quietly instead of toasting on every bind
+            if (mode != FolderPrefs.MODE_GRID) try {
                 Toast.makeText(icon.context, "Not enough free space next to this folder", Toast.LENGTH_SHORT).show()
             } catch (_: Throwable) {
             }
