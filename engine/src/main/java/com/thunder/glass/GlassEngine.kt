@@ -354,12 +354,12 @@ object GlassEngine {
     private const val TILE_PAD = 0.07f
     private const val TILE_ICON = 0.86f
     private const val TILE_ICON_WIDE = 0.96f
-    // icon size in a Big folder with 4 apps or fewer (x smaller slot side); try 0.86 .. 0.95
-    private const val TILE_ICON_BIG_FEW = 0.93f
+    // icon size in a Big folder with 4 apps or fewer (x smaller slot side); try 0.76 .. 0.86
+    private const val TILE_ICON_BIG_FEW = 0.80f
     // slot pitch = icon size x this (smaller = icons closer together); corner radius = this x one-cell size
     private const val TILE_GAP_BIG = 1.25f
-    // Big folder with 4 apps or fewer: smaller pitch = icons closer together (try 1.05 .. 1.20)
-    private const val TILE_GAP_BIG_FEW = 1.12f
+    // Big folder with 4 apps or fewer: smaller pitch = icons closer together (1.30 = icons fill the slots)
+    private const val TILE_GAP_BIG_FEW = 1.30f
     private const val TILE_GAP_COLUMN = 1.25f
     private const val TILE_GAP_ROW = 1.35f
     private const val TILE_R_BIG = 0.35f
