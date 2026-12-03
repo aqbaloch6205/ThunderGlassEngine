@@ -82,7 +82,9 @@ internal object FolderSpan {
         else v.height / sy * (cells - 1)
         // Big (2x2) tile is square like the HyperOS one: never taller than it is wide (the preview square is the same
         // size on both axes, so equal extra = equal side). The folder name then sits right under the shape.
-        return if (mode == FolderPrefs.MODE_BIG || mode == FolderPrefs.MODE_TILE) minOf(base, extraX(v)) else base
+        // The 3x3 Tile is NOT clamped: it takes the full two rows, so its bottom edge lines up with the Column folders
+        // (and the apps) next to it instead of ending ~25px higher. Its slot maths spreads the 3 rows over the taller shape.
+        return if (mode == FolderPrefs.MODE_BIG) minOf(base, extraX(v)) else base
     }
 
     /** The folder name sits under the shape, not in the middle of it. */
