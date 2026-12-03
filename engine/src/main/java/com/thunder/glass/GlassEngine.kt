@@ -336,8 +336,16 @@ object GlassEngine {
         // a Big folder that is not full (4 apps or fewer) looks loose: tighter pitch so the icons sit together
         val loose = fewBig
         val pitchGap = if (loose) TILE_GAP_BIG_FEW else gap
-        val pitchX = minOf(slotW, c * pitchGap)
-        val pitchY = minOf(slotH, c * pitchGap)
+        var pitchX = minOf(slotW, c * pitchGap)
+        var pitchY = minOf(slotH, c * pitchGap)
+        if (mode == FolderPrefs.MODE_BIG) {
+            // HyperOS-style 2x2 tile: icon = 38% of the tile, slot pitch = 45.6%, so margin ~9% on every side and a
+            // small gap between icons (measured from the reference folder). Tall tiles get a slightly taller pitch.
+            val ref = minOf(tileW, tileH)
+            c = BIG_ICON_RATIO * ref
+            pitchX = BIG_PITCH_RATIO * ref
+            pitchY = minOf(BIG_PITCH_RATIO * ref * BIG_PITCH_Y_STRETCH, slotH)
+        }
         val centreX = -extraX / 2f + tileW / 2f
         val centreY = tileH / 2f
         val cx = centreX + ((slot % cols) - (cols - 1) / 2f) * pitchX
@@ -361,6 +369,10 @@ object GlassEngine {
     private const val TILE_ICON_WIDE = 0.96f
     // icon size in a Big folder with more than 4 apps (3 icons + 4 small); bigger = less empty space around the icons
     private const val TILE_ICON_BIG = 0.94f
+    // Big folder (2x2) look, as fractions of the tile: icon size, slot pitch; Y stretch for tiles taller than wide
+    private const val BIG_ICON_RATIO = 0.38f
+    private const val BIG_PITCH_RATIO = 0.456f
+    private const val BIG_PITCH_Y_STRETCH = 1.10f
     // icon size in a Big folder with 4 apps or fewer (x smaller slot side); try 0.80 .. 0.92
     private const val TILE_ICON_BIG_FEW = 0.88f
     // slot pitch = icon size x this (smaller = icons closer together); corner radius = this x one-cell size

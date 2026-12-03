@@ -398,7 +398,9 @@ object ViewGlass : BackdropClient {
                     if (sibling.visibility != View.VISIBLE || sibling.alpha <= 0f) continue
                     val node = sibling.call("updateDisplayListIfDirty") as? RenderNode ?: continue
                     if (!node.hasDisplayList()) continue
-                    level.add(UnderlayPart(node, underlayLocation[0].toFloat(), underlayLocation[1].toFloat()))
+                    // children are drawn shifted by the parent's own scroll (Workspace pages): without this an
+                    // off-screen page (page 1) was composed behind the glass of the visible page (page 2)
+                    level.add(UnderlayPart(node, (underlayLocation[0] - parent.scrollX).toFloat(), (underlayLocation[1] - parent.scrollY).toFloat()))
                 }
                 if (level.isNotEmpty()) levels.add(level)
             }
