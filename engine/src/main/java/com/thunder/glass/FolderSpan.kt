@@ -17,6 +17,10 @@ internal object FolderSpan {
 
     private const val CONTAINER_DESKTOP = -100
 
+    // Big folder shape tuning: extra width = this x one cell width, extra height is multiplied by the trim
+    private const val BIG_EXTRA_W = 0.10f
+    private const val BIG_HEIGHT_TRIM = 0.92f
+
     fun wantX(mode: Int) = when (mode) {
         FolderPrefs.MODE_ROW -> 3
         FolderPrefs.MODE_BIG -> 2
@@ -46,7 +50,9 @@ internal object FolderSpan {
         val sx = info.field("spanX") as? Int ?: 1
         if (sx <= 1 || v.width <= 0) return 0
         val cells = minOf(sx, wantX(mode))
-        return v.width / sx * (cells - 1)
+        val base = v.width / sx * (cells - 1)
+        // Big (2x2) tile is a bit wider than its two cells so it looks less tall (spreads into the column gap)
+        return if (mode == FolderPrefs.MODE_BIG) base + (v.width / sx * BIG_EXTRA_W).toInt() else base
     }
 
     /** Extra height (px) of the shape beyond one cell (same rule as [extraX]). */
@@ -62,8 +68,10 @@ internal object FolderSpan {
         // View height = sy * cellH + (sy - 1) * gap, so one extra row = (height - cellH) / (sy - 1). Dividing height by sy
         // lost half of the row gap, which made a column folder shorter than two stacked apps.
         val cellH = ((v.parent as? ViewGroup)?.parent).call("getCellHeight") as? Int ?: 0
-        if (cellH in 1 until v.height) return (v.height - cellH) * (cells - 1) / (sy - 1)
-        return v.height / sy * (cells - 1)
+        val base = if (cellH in 1 until v.height) (v.height - cellH) * (cells - 1) / (sy - 1)
+        else v.height / sy * (cells - 1)
+        // Big (2x2) tile is a little shorter than two full rows (rows are tall because of the label)
+        return if (mode == FolderPrefs.MODE_BIG) (base * BIG_HEIGHT_TRIM).toInt() else base
     }
 
     /** The folder name sits under the shape, not in the middle of it. */

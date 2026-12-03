@@ -247,7 +247,7 @@ object GlassEngine {
                 r = when (homeMode) {
                     FolderPrefs.MODE_BIG -> TILE_R_BIG * size
                     FolderPrefs.MODE_COLUMN -> TILE_R_COLUMN * size
-                    else -> minOf(width, height) * 0.5f // row: full pill, like the old tile
+                    else -> TILE_R_ROW * size // row: rounded square corners like Big / Column, not a full pill
                 }
                 r = minOf(r, minOf(width, height) * 0.5f)
             }
@@ -316,7 +316,9 @@ object GlassEngine {
         val pad = TILE_PAD * minOf(tileW, tileH)
         val slotW = (tileW - 2f * pad) / cols
         val slotH = (tileH - 2f * pad) / rows
-        var c = TILE_ICON * minOf(slotW, slotH)
+        // Big folder that is not full: bigger icons that fill the slots, so there is less empty space around them
+        val fewBig = mode == FolderPrefs.MODE_BIG && numItems <= slots
+        var c = (if (fewBig) TILE_ICON_BIG_FEW else TILE_ICON) * minOf(slotW, slotH)
         if (slotH * 1.25f < slotW) c = maxOf(c, TILE_ICON_WIDE * slotH)
         var slot = index
         var mini = -1
@@ -327,7 +329,7 @@ object GlassEngine {
         // icons sit close together (cap on the slot pitch) and the block is centred in the tile
         val gap = when (mode) { FolderPrefs.MODE_BIG -> TILE_GAP_BIG; FolderPrefs.MODE_COLUMN -> TILE_GAP_COLUMN; else -> TILE_GAP_ROW }
         // a Big folder that is not full (4 apps or fewer) looks loose: tighter pitch so the icons sit together
-        val loose = mode == FolderPrefs.MODE_BIG && numItems <= slots
+        val loose = fewBig
         val pitchGap = if (loose) TILE_GAP_BIG_FEW else gap
         val pitchX = minOf(slotW, c * pitchGap)
         val pitchY = minOf(slotH, c * pitchGap)
@@ -352,6 +354,8 @@ object GlassEngine {
     private const val TILE_PAD = 0.07f
     private const val TILE_ICON = 0.86f
     private const val TILE_ICON_WIDE = 0.96f
+    // icon size in a Big folder with 4 apps or fewer (x smaller slot side); try 0.86 .. 0.95
+    private const val TILE_ICON_BIG_FEW = 0.93f
     // slot pitch = icon size x this (smaller = icons closer together); corner radius = this x one-cell size
     private const val TILE_GAP_BIG = 1.25f
     // Big folder with 4 apps or fewer: smaller pitch = icons closer together (try 1.05 .. 1.20)
@@ -360,6 +364,8 @@ object GlassEngine {
     private const val TILE_GAP_ROW = 1.35f
     private const val TILE_R_BIG = 0.35f
     private const val TILE_R_COLUMN = 0.38f
+    // Row (3x1) folder corner radius; 0.38 = same as Column. Bigger = rounder, 0.5+ becomes a full pill again
+    private const val TILE_R_ROW = 0.38f
 
     /**
      * Open folder panel (Launcher3 Folder.dispatchDraw). Uses the view's own background corner radius.
