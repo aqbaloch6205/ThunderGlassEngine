@@ -244,7 +244,7 @@ object GlassEngine {
                 width = size + ex
                 height = size + ey
                 left -= ex / 2f
-                r = if (homeMode == FolderPrefs.MODE_BIG) size * 0.35f else minOf(width, height) * 0.5f
+                r = if (homeMode == FolderPrefs.MODE_BIG) minOf(size * 0.5f, minOf(width, height) * 0.5f) else minOf(width, height) * 0.5f
             }
             radius = r
         } else {
