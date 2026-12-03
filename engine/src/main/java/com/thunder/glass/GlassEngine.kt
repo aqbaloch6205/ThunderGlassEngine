@@ -318,7 +318,12 @@ object GlassEngine {
         val slotH = (tileH - 2f * pad) / rows
         // Big folder that is not full: bigger icons that fill the slots, so there is less empty space around them
         val fewBig = mode == FolderPrefs.MODE_BIG && numItems <= slots
-        var c = (if (fewBig) TILE_ICON_BIG_FEW else TILE_ICON) * minOf(slotW, slotH)
+        val iconK = when {
+            fewBig -> TILE_ICON_BIG_FEW
+            mode == FolderPrefs.MODE_BIG -> TILE_ICON_BIG
+            else -> TILE_ICON
+        }
+        var c = iconK * minOf(slotW, slotH)
         if (slotH * 1.25f < slotW) c = maxOf(c, TILE_ICON_WIDE * slotH)
         var slot = index
         var mini = -1
@@ -354,8 +359,10 @@ object GlassEngine {
     private const val TILE_PAD = 0.07f
     private const val TILE_ICON = 0.86f
     private const val TILE_ICON_WIDE = 0.96f
-    // icon size in a Big folder with 4 apps or fewer (x smaller slot side); try 0.76 .. 0.86
-    private const val TILE_ICON_BIG_FEW = 0.80f
+    // icon size in a Big folder with more than 4 apps (3 icons + 4 small); bigger = less empty space around the icons
+    private const val TILE_ICON_BIG = 0.94f
+    // icon size in a Big folder with 4 apps or fewer (x smaller slot side); try 0.80 .. 0.92
+    private const val TILE_ICON_BIG_FEW = 0.88f
     // slot pitch = icon size x this (smaller = icons closer together); corner radius = this x one-cell size
     private const val TILE_GAP_BIG = 1.25f
     // Big folder with 4 apps or fewer: smaller pitch = icons closer together (1.30 = icons fill the slots)
