@@ -24,8 +24,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * "Edit folder" bottom sheet: name field, live size preview and the three size choices
- * (grid / row / column). Plain Views only, so it can live in the engine and be called from any launcher.
+ * "Edit folder" bottom sheet: name field, live preview and TWO rows of size choices (grid / row / column):
+ * one for the folder icon on the home screen, one for the opened folder.
+ * Plain Views only, so it can live in the engine and be called from any launcher.
  */
 internal class FolderEditSheet(
     private val activity: Activity,
@@ -42,12 +43,14 @@ internal class FolderEditSheet(
     private val accent = Color.rgb(76, 141, 255)
     private val fieldFill = if (night) Color.argb(60, 255, 255, 255) else Color.argb(90, 255, 255, 255)
 
-    private var mode = FolderPrefs.sizeMode(folderId, activity)
+    private var openMode = FolderPrefs.sizeMode(folderId, activity)
+    private var homeMode = FolderPrefs.homeMode(folderId, activity)
     private lateinit var root: FrameLayout
     private lateinit var card: LinearLayout
     private lateinit var nameField: EditText
     private lateinit var preview: PreviewView
-    private val buttons = ArrayList<SizeButton>()
+    private val openButtons = ArrayList<SizeButton>()
+    private val homeButtons = ArrayList<SizeButton>()
     private var closed = false
 
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, activity.resources.displayMetrics)
@@ -90,10 +93,21 @@ internal class FolderEditSheet(
 
         card.addView(buildHeader())
         card.addView(buildNameField(initialName = nameInitial), lp(top = 14f))
-        preview = PreviewView(activity, itemCount, night).also { it.setMode(mode, false) }
-        card.addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpi(190f)).apply { topMargin = dpi(14f) })
-        card.addView(label("Size"), lp(top = 16f))
-        card.addView(buildSizeRow(), lp(top = 8f))
+        preview = PreviewView(activity, itemCount, night).also {
+            it.setHome(homeMode, false)
+            it.setOpen(openMode, false)
+        }
+        card.addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpi(170f)).apply { topMargin = dpi(14f) })
+        card.addView(label("Home screen folder"), lp(top = 14f))
+        card.addView(buildSizeRow(homeMode, homeButtons) { m ->
+            homeMode = m
+            preview.setHome(m, true)
+        }, lp(top = 6f))
+        card.addView(label("Open folder"), lp(top = 12f))
+        card.addView(buildSizeRow(openMode, openButtons) { m ->
+            openMode = m
+            preview.setOpen(m, true)
+        }, lp(top = 6f))
 
         decor.addView(root, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         GlassEngine.attach(card, PrefKeys.FOLDER)
@@ -171,10 +185,10 @@ internal class FolderEditSheet(
         return nameField
     }
 
-    private fun buildSizeRow(): View {
+    private fun buildSizeRow(current: Int, buttons: ArrayList<SizeButton>, onPick: (Int) -> Unit): View {
         val holder = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dpi(10f), dpi(10f), dpi(10f), dpi(10f))
+            setPadding(dpi(8f), dpi(8f), dpi(8f), dpi(8f))
             background = GradientDrawable().apply {
                 cornerRadius = dp(20f)
                 setColor(if (night) Color.argb(70, 0, 0, 0) else Color.argb(60, 255, 255, 255))
@@ -185,28 +199,26 @@ internal class FolderEditSheet(
         modes.forEachIndexed { i, m ->
             val b = SizeButton(activity, m, night, accent).also {
                 it.contentDescription = names[i]
-                it.selectedMode = (m == mode)
-                it.setOnClickListener { select(m) }
+                it.selectedMode = (m == current)
+                it.setOnClickListener {
+                    buttons.forEach { other -> other.selectedMode = (other.mode == m) }
+                    onPick(m)
+                }
             }
             buttons += b
-            holder.addView(b, LinearLayout.LayoutParams(0, dpi(92f), 1f).apply {
-                if (i > 0) marginStart = dpi(10f)
+            holder.addView(b, LinearLayout.LayoutParams(0, dpi(64f), 1f).apply {
+                if (i > 0) marginStart = dpi(8f)
             })
         }
         return holder
     }
 
-    private fun select(m: Int) {
-        mode = m
-        buttons.forEach { it.selectedMode = (it.mode == m) }
-        preview.setMode(m, true)
-    }
-
     private fun apply() {
         val name = nameField.text?.toString()?.trim().orEmpty()
-        FolderPrefs.setSizeMode(activity, folderId, mode)
+        FolderPrefs.setSizeMode(activity, folderId, openMode)
+        FolderPrefs.setHomeMode(activity, folderId, homeMode)
         close()
-        onApply(name, mode)
+        onApply(name, openMode)
     }
 
     private fun close() {
@@ -223,17 +235,30 @@ internal class FolderEditSheet(
 
     // ------------------------------------------------------------------ views
 
-    /** Gradient card with a miniature folder whose shape follows the chosen size. */
+    /**
+     * Gradient card with two miniature folders: the home screen icon (left) and the opened folder (right).
+     * Each one follows its own chosen size.
+     */
     private class PreviewView(context: Context, private val count: Int, private val night: Boolean) : View(context) {
+
+        private class Mini {
+            var cols = 3f
+            var rows = 3f
+            var target = FolderPrefs.MODE_GRID
+            var animator: ValueAnimator? = null
+        }
 
         private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
         private val panel = Paint(Paint.ANTI_ALIAS_FLAG)
         private val tile = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val caption = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(220, 255, 255, 255)
+            textAlign = Paint.Align.CENTER
+            textSize = 12f * resources.displayMetrics.scaledDensity
+        }
         private val rect = RectF()
-        private var cols = 3f
-        private var rows = 3f
-        private var target = FolderPrefs.MODE_GRID
-        private var animator: ValueAnimator? = null
+        private val home = Mini()
+        private val open = Mini()
 
         private val palette = intArrayOf(
             Color.rgb(224, 64, 72), Color.rgb(46, 98, 190), Color.rgb(250, 250, 250),
@@ -241,22 +266,26 @@ internal class FolderEditSheet(
             Color.rgb(240, 130, 60), Color.rgb(170, 40, 70), Color.rgb(120, 90, 200)
         )
 
-        fun setMode(mode: Int, animate: Boolean) {
-            target = mode
+        fun setHome(mode: Int, animate: Boolean) = set(home, mode, animate)
+
+        fun setOpen(mode: Int, animate: Boolean) = set(open, mode, animate)
+
+        private fun set(m: Mini, mode: Int, animate: Boolean) {
+            m.target = mode
             val toCols = if (mode == FolderPrefs.MODE_COLUMN) 1f else 3f
             val toRows = if (mode == FolderPrefs.MODE_ROW) 1f else 3f
-            animator?.cancel()
+            m.animator?.cancel()
             if (!animate) {
-                cols = toCols; rows = toRows; invalidate(); return
+                m.cols = toCols; m.rows = toRows; invalidate(); return
             }
-            val fromC = cols
-            val fromR = rows
-            animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            val fromC = m.cols
+            val fromR = m.rows
+            m.animator = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 260
                 addUpdateListener {
                     val t = it.animatedValue as Float
-                    cols = fromC + (toCols - fromC) * t
-                    rows = fromR + (toRows - fromR) * t
+                    m.cols = fromC + (toCols - fromC) * t
+                    m.rows = fromR + (toRows - fromR) * t
                     invalidate()
                 }
                 start()
@@ -266,7 +295,8 @@ internal class FolderEditSheet(
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat()
             val h = height.toFloat()
-            val radius = 22f * resources.displayMetrics.density
+            val d = resources.displayMetrics.density
+            val radius = 22f * d
             bg.shader = LinearGradient(
                 0f, 0f, w, h,
                 intArrayOf(Color.rgb(176, 112, 255), Color.rgb(70, 90, 220), Color.rgb(30, 60, 170)),
@@ -275,27 +305,34 @@ internal class FolderEditSheet(
             rect.set(0f, 0f, w, h)
             canvas.drawRoundRect(rect, radius, radius, bg)
 
-            val cell = h * 0.22f
+            val captionH = 26f * d
+            val areaH = h - captionH
+            drawMini(canvas, home, w * 0.25f, areaH / 2f, areaH)
+            drawMini(canvas, open, w * 0.75f, areaH / 2f, areaH)
+            canvas.drawText("Home screen", w * 0.25f, h - 9f * d, caption)
+            canvas.drawText("Open", w * 0.75f, h - 9f * d, caption)
+        }
+
+        private fun drawMini(canvas: Canvas, m: Mini, cx: Float, cy: Float, areaH: Float) {
+            val cell = areaH * 0.2f
             val gap = cell * 0.18f
             val pad = cell * 0.32f
-            val pw = cols * cell + (cols - 1f) * gap + pad * 2
-            val ph = rows * cell + (rows - 1f) * gap + pad * 2
-            val left = (w - pw) / 2f
-            val top = (h - ph) / 2f
+            val pw = m.cols * cell + (m.cols - 1f) * gap + pad * 2
+            val ph = m.rows * cell + (m.rows - 1f) * gap + pad * 2
+            val left = cx - pw / 2f
+            val top = cy - ph / 2f
             panel.color = Color.argb(if (night) 110 else 150, 255, 255, 255)
             rect.set(left, top, left + pw, top + ph)
             canvas.drawRoundRect(rect, cell * 0.55f, cell * 0.55f, panel)
 
-            val shown = when (target) {
+            val shown = when (m.target) {
                 FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN -> 3
                 else -> 9
             }.coerceAtMost(maxOf(count, 1))
-            val perRow = if (target == FolderPrefs.MODE_COLUMN) 1 else 3
+            val perRow = if (m.target == FolderPrefs.MODE_COLUMN) 1 else 3
             for (i in 0 until shown) {
-                val cx = i % perRow
-                val cy = i / perRow
-                val x = left + pad + cx * (cell + gap)
-                val y = top + pad + cy * (cell + gap)
+                val x = left + pad + (i % perRow) * (cell + gap)
+                val y = top + pad + (i / perRow) * (cell + gap)
                 tile.color = palette[i % palette.size]
                 rect.set(x, y, x + cell, y + cell)
                 canvas.drawRoundRect(rect, cell * 0.28f, cell * 0.28f, tile)
@@ -303,7 +340,7 @@ internal class FolderEditSheet(
         }
     }
 
-    /** One of the three size choices, drawn as a dot glyph. */
+    /** One of the three size choices (one set per row), drawn as a dot glyph. */
     private class SizeButton(context: Context, val mode: Int, private val night: Boolean, private val accent: Int) :
         View(context) {
 

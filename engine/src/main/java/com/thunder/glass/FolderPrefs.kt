@@ -3,7 +3,13 @@ package com.thunder.glass
 import android.content.Context
 import com.thunder.glass.internal.HostApplication
 
-/** Per-folder size mode, kept in the launcher's own SharedPreferences (no DB column needed). */
+/**
+ * Per-folder layout modes, kept in the launcher's own SharedPreferences (no DB column needed).
+ *
+ * A folder has TWO independent modes (both use GRID / ROW / COLUMN):
+ *  - size mode ("open")  : how the icons are arranged inside the opened folder panel
+ *  - home mode ("home")  : how the closed folder looks on the home screen (3x3 square, 1x3 wide pill, 3x1 tall pill)
+ */
 internal object FolderPrefs {
 
     const val MODE_GRID = 0
@@ -15,12 +21,22 @@ internal object FolderPrefs {
     private fun prefs(context: Context? = null) =
         (context ?: HostApplication.get())?.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    fun sizeMode(folderId: Long, context: Context? = null): Int =
-        prefs(context)?.getInt("size_$folderId", MODE_GRID)?.coerceIn(MODE_GRID, MODE_COLUMN) ?: MODE_GRID
+    private fun read(key: String, context: Context?): Int =
+        prefs(context)?.getInt(key, MODE_GRID)?.coerceIn(MODE_GRID, MODE_COLUMN) ?: MODE_GRID
 
-    fun setSizeMode(context: Context, folderId: Long, mode: Int) {
+    private fun write(context: Context, key: String, mode: Int) {
         prefs(context)?.edit()?.apply {
-            if (mode == MODE_GRID) remove("size_$folderId") else putInt("size_$folderId", mode)
+            if (mode == MODE_GRID) remove(key) else putInt(key, mode)
         }?.apply()
     }
+
+    /** Opened folder layout. */
+    fun sizeMode(folderId: Long, context: Context? = null): Int = read("size_$folderId", context)
+
+    fun setSizeMode(context: Context, folderId: Long, mode: Int) = write(context, "size_$folderId", mode)
+
+    /** Closed (home screen) folder look. */
+    fun homeMode(folderId: Long, context: Context? = null): Int = read("home_$folderId", context)
+
+    fun setHomeMode(context: Context, folderId: Long, mode: Int) = write(context, "home_$folderId", mode)
 }

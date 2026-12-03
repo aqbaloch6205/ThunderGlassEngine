@@ -186,27 +186,60 @@ object GlassEngine {
         offsetY: Int,
         scaledRadius: Int,
         clip: Path?
+    ): Boolean = drawFolderIcon(view, canvas, style, previewSize, scale, offsetX, offsetY, scaledRadius, clip, 0)
+
+    /**
+     * Same as above plus the folder's home mode (0 grid = square, 1 row = wide pill, 2 column = tall pill).
+     * Only the rounded-square style (1) changes shape; the pill is centred inside the normal icon box.
+     */
+    @JvmStatic
+    fun drawFolderIcon(
+        view: View,
+        canvas: Canvas,
+        style: Int,
+        previewSize: Int,
+        scale: Float,
+        offsetX: Int,
+        offsetY: Int,
+        scaledRadius: Int,
+        clip: Path?,
+        homeMode: Int
     ): Boolean = Guard.run(TAG, false) {
         init(view)
         if (!GlassConfig.active(PrefKeys.FOLDER)) return@run false
-        val left: Float
-        val top: Float
-        val size: Float
+        var left: Float
+        var top: Float
+        var width: Float
+        var height: Float
         val radius: Float
         if (style == 1) {
-            size = previewSize * scale
+            val size = previewSize * scale
             val inset = (previewSize - size) / 2f
             left = offsetX + inset
             top = offsetY + inset
+            width = size
+            height = size
             radius = previewSize * 0.15f
+            if (homeMode == FolderPrefs.MODE_COLUMN) {
+                width = size * HOME_PILL_THICKNESS
+                left += (size - width) / 2f
+            } else if (homeMode == FolderPrefs.MODE_ROW) {
+                height = size * HOME_PILL_THICKNESS
+                top += (size - height) / 2f
+            }
         } else {
-            size = scaledRadius * 2f
+            val size = scaledRadius * 2f
             left = offsetX.toFloat()
             top = offsetY.toFloat()
+            width = size
+            height = size
             radius = scaledRadius.toFloat()
         }
-        drawFolderGlass(view, canvas, left, top, size, size, radius, clip)
+        drawFolderGlass(view, canvas, left, top, width, height, radius, clip)
     }
+
+    /** Short side of the home-screen pill, as a fraction of the icon box. */
+    private const val HOME_PILL_THICKNESS = 0.36f
 
     /**
      * Open folder panel (Launcher3 Folder.dispatchDraw). Uses the view's own background corner radius.
@@ -248,8 +281,8 @@ object GlassEngine {
 
     /**
      * Glass "Edit folder" sheet (name, live preview, size grid/row/column).
-     * [onDone] runs after the user taps the tick; read [folderEditedName] inside it. The chosen size is already saved
-     * ([folderSizeMode]) by then, so the host only has to re-arrange the folder content.
+     * [onDone] runs after the user taps the tick; read [folderEditedName] inside it. The chosen sizes are already saved
+     * ([folderSizeMode], [folderHomeMode]) by then, so the host only has to re-arrange the folder content.
      */
     @JvmStatic
     fun showFolderEditor(activity: Activity, folderId: Long, name: String?, itemCount: Int, onDone: Runnable): Boolean =
@@ -268,9 +301,13 @@ object GlassEngine {
     @JvmStatic
     fun folderEditedName(): String? = lastEditedName
 
-    /** 0 = grid (stock layout), 1 = row (one row per page), 2 = column (one column per page). */
+    /** OPEN folder: 0 = grid (stock layout), 1 = row (one row per page), 2 = column (one column per page). */
     @JvmStatic
     fun folderSizeMode(folderId: Long): Int = Guard.run(TAG, 0) { FolderPrefs.sizeMode(folderId) }
+
+    /** HOME SCREEN folder icon: 0 = 3x3 square, 1 = 1x3 wide pill (3 icons), 2 = 3x1 tall pill (3 icons). */
+    @JvmStatic
+    fun folderHomeMode(folderId: Long): Int = Guard.run(TAG, 0) { FolderPrefs.homeMode(folderId) }
 
     /**
      * Style used for folders whose own style is 0 (the stock circle): 1 = rounded square with the 3x3 grid preview.
