@@ -18,7 +18,7 @@ internal object FolderSpan {
     private const val CONTAINER_DESKTOP = -100
 
     // Big folder shape tuning: extra width = this x one cell width, extra height is multiplied by the trim
-    const val BIG_EXTRA_W = 0.27f
+    const val BIG_EXTRA_W = 0.10f
     private const val BIG_HEIGHT_TRIM = 1.0f // 1.0 = full height (same as old crDroid tile)
     private const val COLUMN_EXTRA_W = 0.0f
     // Row (3x1) folder: extra width = this x one cell width beyond its 3 cells (same inset as the Big folder, so the
@@ -81,8 +81,9 @@ internal object FolderSpan {
         val cellH = ((v.parent as? ViewGroup)?.parent).call("getCellHeight") as? Int ?: 0
         val base = if (cellH in 1 until v.height) (v.height - cellH) * (cells - 1) / (sy - 1)
         else v.height / sy * (cells - 1)
-        // Big (2x2) tile is a little shorter than two full rows (rows are tall because of the label)
-        return if (mode == FolderPrefs.MODE_BIG) (base * BIG_HEIGHT_TRIM).toInt() else base
+        // Big (2x2) tile is square like the HyperOS one: never taller than it is wide (the preview square is the same
+        // size on both axes, so equal extra = equal side). The folder name then sits right under the shape.
+        return if (mode == FolderPrefs.MODE_BIG) minOf(base, extraX(v)) else base
     }
 
     /** The folder name sits under the shape, not in the middle of it. */

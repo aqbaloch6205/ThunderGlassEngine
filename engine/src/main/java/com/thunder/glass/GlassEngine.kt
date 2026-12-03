@@ -361,6 +361,8 @@ object GlassEngine {
         if (mini >= 0) {
             x += (mini % 2) * 0.54f * c
             y += (mini / 2) * 0.54f * c
+            // only 2 small icons: one centred row instead of sticking to the top of the slot
+            if (numItems - (slots - 1) <= 2) y += 0.27f * c
             size = 0.46f * c
         }
         // measured on device: Big folder icons are drawn about 11% smaller than the scale asked for, so ask for more
@@ -384,8 +386,8 @@ object GlassEngine {
     // icon size in a Big folder with more than 4 apps (3 icons + 4 small); bigger = less empty space around the icons
     private const val TILE_ICON_BIG = 0.94f
     // Big folder (2x2) look, as fractions of the tile: icon size, slot pitch; Y stretch for tiles taller than wide
-    private const val BIG_ICON_RATIO = 0.35f // was 0.38 (icons a bit smaller)
-    private const val BIG_GAP_RATIO = 0.09f // gap between the big-folder icons, x tile size
+    private const val BIG_ICON_RATIO = 0.36f
+    private const val BIG_GAP_RATIO = 0.075f // gap between the big-folder icons, x tile size
     // drawn icon size / asked icon size on the device (0.89 measured); raise it if icons come out too big
     private const val BIG_RENDER_FACTOR = 0.89f
     private const val BIG_PITCH_RATIO = 0.456f
