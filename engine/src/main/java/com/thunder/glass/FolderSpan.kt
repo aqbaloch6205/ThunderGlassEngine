@@ -18,11 +18,12 @@ internal object FolderSpan {
     private const val CONTAINER_DESKTOP = -100
 
     // Big folder shape tuning: extra width = this x one cell width, extra height is multiplied by the trim
-    private const val BIG_EXTRA_W = 0.27f
+    const val BIG_EXTRA_W = 0.27f
     private const val BIG_HEIGHT_TRIM = 1.0f // 1.0 = full height (same as old crDroid tile)
     private const val COLUMN_EXTRA_W = 0.0f
-    // Row (3x1) folder is this x one cell width NARROWER than its 3 cells, so left/right space is close to top/bottom
-    private const val ROW_TRIM_W = 0.25f // x one cell width
+    // Row (3x1) folder: extra width = this x one cell width beyond its 3 cells (same inset as the Big folder, so the
+    // left / right edges line up with the Big folders and the grid). GlassEngine uses it to put the icons on the columns.
+    const val ROW_EXTRA_W = BIG_EXTRA_W
 
     fun wantX(mode: Int) = when (mode) {
         FolderPrefs.MODE_ROW -> 3
@@ -55,10 +56,14 @@ internal object FolderSpan {
         // Column (1 cell wide) is still a bit wider than one cell so it matches the old crDroid size
         if (sx <= 1) return if (mode == FolderPrefs.MODE_COLUMN) (v.width * COLUMN_EXTRA_W).toInt() else 0
         val cells = minOf(sx, wantX(mode))
-        var base = v.width / sx * (cells - 1)
-        if (mode == FolderPrefs.MODE_ROW) base -= (v.width / sx * ROW_TRIM_W).toInt()
-        // Big (2x2) tile is a bit wider than its two cells so it looks less tall (spreads into the column gap)
-        return if (mode == FolderPrefs.MODE_BIG) base + (v.width / sx * BIG_EXTRA_W).toInt() else base
+        // Column pitch read from the CellLayout itself (cell width + gap), so it follows any grid size / density / gap.
+        // View width = sx * cellW + (sx - 1) * gap  ->  pitch = (width - cellW) / (sx - 1). Fallback: width / sx.
+        val cellW = ((v.parent as? ViewGroup)?.parent).call("getCellWidth") as? Int ?: 0
+        val step = if (sx > 1 && cellW in 1 until v.width) (v.width - cellW).toFloat() / (sx - 1) else v.width.toFloat() / sx
+        val base = step * (cells - 1)
+        // Row and Big tiles overhang their cells by the same amount, so their left / right edges line up with each other
+        if (mode == FolderPrefs.MODE_ROW) return (base + step * ROW_EXTRA_W).toInt()
+        return if (mode == FolderPrefs.MODE_BIG) (base + step * BIG_EXTRA_W).toInt() else base.toInt()
     }
 
     /** Extra height (px) of the shape beyond one cell (same rule as [extraX]). */

@@ -337,8 +337,10 @@ object GlassEngine {
         // a Big folder that is not full (4 apps or fewer) looks loose: tighter pitch so the icons sit together
         val loose = fewBig
         val pitchGap = if (loose) TILE_GAP_BIG_FEW else gap
-        // Row: the pitch is not limited by the slot width (the tile is trimmed narrower), so icons keep their spacing
-        var pitchX = if (mode == FolderPrefs.MODE_ROW) c * pitchGap else minOf(slotW, c * pitchGap)
+        // Row: icons sit exactly on the grid columns (pitch = one cell width), like the apps and folders around it.
+        // extraX = 2 cells + ROW_EXTRA_W cells, so one cell = extraX / (2 + ROW_EXTRA_W).
+        var pitchX = if (mode == FolderPrefs.MODE_ROW && extraX > 0f) extraX / (2f + FolderSpan.ROW_EXTRA_W)
+        else minOf(slotW, c * pitchGap)
         var pitchY = minOf(slotH, c * pitchGap)
         if (mode == FolderPrefs.MODE_BIG) {
             // 2x2 tile: icon = BIG_ICON_RATIO of the tile, fixed gap between icons. The Y pitch is derived so the margin
