@@ -298,6 +298,43 @@ object GlassEngine {
     }
 
     /**
+     * Open folder footer: arrows and page dots white (active dot solid, inactive dot 50%).
+     * Call at the end of Folder.onFinishInflate with mLeftArrow, mRightArrow, mPageIndicator (any may be null).
+     */
+    @JvmStatic
+    fun styleFolderIndicators(left: View?, right: View?, dots: View?) {
+        Guard.run(TAG, Unit) {
+            val white = Color.WHITE
+            val dim = Color.argb(128, 255, 255, 255)
+            for (a in arrayOf(left, right)) {
+                (a as? android.widget.ImageView)?.setColorFilter(white, android.graphics.PorterDuff.Mode.SRC_IN)
+            }
+            if (dots != null) {
+                var c: Class<*>? = dots.javaClass
+                while (c != null) {
+                    for (f in c.declaredFields) {
+                        try {
+                            if (f.type == Int::class.javaPrimitiveType) {
+                                val n = f.name.lowercase()
+                                val v = when {
+                                    n.contains("inactive") -> dim
+                                    n.contains("active") -> white
+                                    else -> continue
+                                }
+                                f.isAccessible = true
+                                f.setInt(dots, v)
+                            }
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    c = c.superclass
+                }
+                dots.invalidate()
+            }
+        }
+    }
+
+    /**
      * Which preview app was tapped in a closed multi-cell folder (call from FolderIcon.onTouchEvent / onClick with the touch point in
      * the preview square's coordinates). Returns the app index to open directly, or -1 = open (expand) the folder.
      * Folder with more apps than slots: the first (slots - 1) icons open their app, the last slot (the 4 small icons) and empty space expand.
