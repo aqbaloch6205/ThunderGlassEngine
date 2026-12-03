@@ -244,7 +244,12 @@ object GlassEngine {
                 width = size + ex
                 height = size + ey
                 left -= ex / 2f
-                r = if (homeMode == FolderPrefs.MODE_BIG) minOf(size * 0.5f, minOf(width, height) * 0.5f) else minOf(width, height) * 0.5f
+                r = when (homeMode) {
+                    FolderPrefs.MODE_BIG -> TILE_R_BIG * size
+                    FolderPrefs.MODE_COLUMN -> TILE_R_COLUMN * size
+                    else -> minOf(width, height) * 0.5f // row: full pill, like the old tile
+                }
+                r = minOf(r, minOf(width, height) * 0.5f)
             }
             radius = r
         } else {
@@ -319,8 +324,14 @@ object GlassEngine {
             slot = slots - 1
             mini = (index - (slots - 1)).coerceIn(0, 3)
         }
-        val cx = -extraX / 2f + pad + ((slot % cols) + 0.5f) * slotW
-        val cy = pad + ((slot / cols) + 0.5f) * slotH
+        // icons sit close together (cap on the slot pitch) and the block is centred in the tile
+        val gap = when (mode) { FolderPrefs.MODE_BIG -> TILE_GAP_BIG; FolderPrefs.MODE_COLUMN -> TILE_GAP_COLUMN; else -> TILE_GAP_ROW }
+        val pitchX = minOf(slotW, c * gap)
+        val pitchY = minOf(slotH, c * gap)
+        val centreX = -extraX / 2f + tileW / 2f
+        val centreY = tileH / 2f
+        val cx = centreX + ((slot % cols) - (cols - 1) / 2f) * pitchX
+        val cy = centreY + ((slot / cols) - (rows - 1) / 2f) * pitchY
         var x = cx - c / 2f
         var y = cy - c / 2f
         var size = c
@@ -338,6 +349,12 @@ object GlassEngine {
     private const val TILE_PAD = 0.07f
     private const val TILE_ICON = 0.86f
     private const val TILE_ICON_WIDE = 0.96f
+    // slot pitch = icon size x this (smaller = icons closer together); corner radius = this x one-cell size
+    private const val TILE_GAP_BIG = 1.25f
+    private const val TILE_GAP_COLUMN = 1.25f
+    private const val TILE_GAP_ROW = 1.35f
+    private const val TILE_R_BIG = 0.35f
+    private const val TILE_R_COLUMN = 0.38f
 
     /**
      * Open folder panel (Launcher3 Folder.dispatchDraw). Uses the view's own background corner radius.
