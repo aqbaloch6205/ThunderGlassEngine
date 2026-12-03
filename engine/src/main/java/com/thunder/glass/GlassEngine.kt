@@ -298,6 +298,36 @@ object GlassEngine {
     }
 
     /**
+     * Which preview app was tapped in a closed multi-cell folder (call from FolderIcon.onTouchEvent / onClick with the touch point in
+     * the preview square's coordinates). Returns the app index to open directly, or -1 = open (expand) the folder.
+     * Folder with more apps than slots: the first (slots - 1) icons open their app, the last slot (the 4 small icons) and empty space expand.
+     * Folder with all apps visible: every icon opens its app.
+     */
+    @JvmStatic
+    fun folderHitTest(
+        mode: Int, numItems: Int, shown: Int,
+        avail: Float, extraX: Float, extraY: Float, icon: Float,
+        x: Float, y: Float
+    ): Int = Guard.run(TAG, -1) {
+        val slots = when (mode) {
+            FolderPrefs.MODE_COLUMN -> 3
+            FolderPrefs.MODE_ROW -> if (numItems >= 4) 4 else 3
+            FolderPrefs.MODE_BIG -> 4
+            else -> 9
+        }
+        val direct = if (numItems > slots) slots - 1 else minOf(numItems, slots)
+        val out = FloatArray(3)
+        for (i in 0 until minOf(direct, shown)) {
+            folderSlot(mode, i, numItems, avail, extraX, extraY, icon, out)
+            val size = icon * out[2] * BIG_RENDER_FACTOR.coerceAtMost(1f)
+            val cx = out[0] + icon * out[2] / 2f
+            val cy = out[1] + icon * out[2] / 2f
+            if (Math.abs(x - cx) <= size / 2f && Math.abs(y - cy) <= size / 2f) return@run i
+        }
+        -1
+    }
+
+    /**
      * Position and scale of preview item [index] for the multi-cell look (old "folder tile" design).
      * [avail] = preview square, [extraX]/[extraY] = extra cells, [icon] = intrinsic icon size.
      * Writes x, y (top-left, relative to the preview square) and scale to [out].
