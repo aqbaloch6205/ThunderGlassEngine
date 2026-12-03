@@ -33,22 +33,32 @@ internal object FolderSpan {
         return FolderPrefs.homeMode(id.toLong())
     }
 
-    /** Extra width (px) of the shape beyond one cell: (spanX - 1) cells. 0 when the folder is 1 cell wide. */
+    /**
+     * Extra width (px) of the shape beyond one cell. The shape always follows the folder's home mode (row 3 cells,
+     * big 2 cells), clamped to the cells the folder really occupies, so a stale span saved in the database can never
+     * draw a giant tile with a different slot grid.
+     */
     fun extraX(view: View?): Int {
         val v = view ?: return 0
         val info = v.tag ?: return 0
-        if (modeOf(info) == FolderPrefs.MODE_GRID) return 0
+        val mode = modeOf(info)
+        if (mode == FolderPrefs.MODE_GRID) return 0
         val sx = info.field("spanX") as? Int ?: 1
-        return if (sx > 1 && v.width > 0) v.width * (sx - 1) / sx else 0
+        if (sx <= 1 || v.width <= 0) return 0
+        val cells = minOf(sx, wantX(mode))
+        return v.width / sx * (cells - 1)
     }
 
-    /** Extra height (px) of the shape beyond one cell: (spanY - 1) cells. */
+    /** Extra height (px) of the shape beyond one cell (same rule as [extraX]). */
     fun extraY(view: View?): Int {
         val v = view ?: return 0
         val info = v.tag ?: return 0
-        if (modeOf(info) == FolderPrefs.MODE_GRID) return 0
+        val mode = modeOf(info)
+        if (mode == FolderPrefs.MODE_GRID) return 0
         val sy = info.field("spanY") as? Int ?: 1
-        return if (sy > 1 && v.height > 0) v.height * (sy - 1) / sy else 0
+        if (sy <= 1 || v.height <= 0) return 0
+        val cells = minOf(sy, wantY(mode))
+        return v.height / sy * (cells - 1)
     }
 
     /** The folder name sits under the shape, not in the middle of it. */

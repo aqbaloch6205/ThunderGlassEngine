@@ -290,9 +290,13 @@ object GlassEngine {
     }
 
     /**
-     * Position and scale of preview item [index] for the multi-cell look. [avail] = preview square, [extraX]/[extraY] =
-     * extra cells, [icon] = intrinsic icon size. Writes x, y (top-left, relative to the preview square) and scale to [out].
-     * Icons are 0.7 of their slot; with more apps than slots the last slot holds a 2x2 block of small icons.
+     * Position and scale of preview item [index] for the multi-cell look (old "folder tile" design).
+     * [avail] = preview square, [extraX]/[extraY] = extra cells, [icon] = intrinsic icon size.
+     * Writes x, y (top-left, relative to the preview square) and scale to [out].
+     *
+     * Same maths as the old FolderIcon.layoutBig: inner padding 7% of the smaller tile side, one slot per cell,
+     * icon = 86% of the smaller slot side (wide short slots, e.g. 3x1, may use 96% of the slot height).
+     * With more apps than slots the last slot holds a 2x2 block of small icons (46% size).
      */
     @JvmStatic
     fun folderSlot(
@@ -302,17 +306,21 @@ object GlassEngine {
         val cols = when (mode) { FolderPrefs.MODE_ROW -> 3; FolderPrefs.MODE_BIG -> 2; else -> 1 }
         val rows = when (mode) { FolderPrefs.MODE_COLUMN -> 3; FolderPrefs.MODE_BIG -> 2; else -> 1 }
         val slots = cols * rows
-        val slotW = (avail + extraX) / cols
-        val slotH = (avail + extraY) / rows
-        val c = 0.7f * minOf(slotW, slotH)
+        val tileW = avail + extraX
+        val tileH = avail + extraY
+        val pad = TILE_PAD * minOf(tileW, tileH)
+        val slotW = (tileW - 2f * pad) / cols
+        val slotH = (tileH - 2f * pad) / rows
+        var c = TILE_ICON * minOf(slotW, slotH)
+        if (slotH * 1.25f < slotW) c = maxOf(c, TILE_ICON_WIDE * slotH)
         var slot = index
         var mini = -1
         if (numItems > slots && index >= slots - 1) {
             slot = slots - 1
             mini = (index - (slots - 1)).coerceIn(0, 3)
         }
-        val cx = -extraX / 2f + ((slot % cols) + 0.5f) * slotW
-        val cy = ((slot / cols) + 0.5f) * slotH
+        val cx = -extraX / 2f + pad + ((slot % cols) + 0.5f) * slotW
+        val cy = pad + ((slot / cols) + 0.5f) * slotH
         var x = cx - c / 2f
         var y = cy - c / 2f
         var size = c
@@ -325,6 +333,11 @@ object GlassEngine {
         out[1] = y
         out[2] = if (icon > 0f) size / icon else 1f
     }
+
+    // tile look constants (taken from the old folder_tile_fix FolderIcon)
+    private const val TILE_PAD = 0.07f
+    private const val TILE_ICON = 0.86f
+    private const val TILE_ICON_WIDE = 0.96f
 
     /**
      * Open folder panel (Launcher3 Folder.dispatchDraw). Uses the view's own background corner radius.
