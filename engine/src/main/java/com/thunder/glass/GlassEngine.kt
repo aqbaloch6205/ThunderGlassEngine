@@ -245,7 +245,7 @@ object GlassEngine {
                 height = size + ey
                 left -= ex / 2f
                 r = when (homeMode) {
-                    FolderPrefs.MODE_BIG, FolderPrefs.MODE_GRID -> TILE_R_BIG * size
+                    FolderPrefs.MODE_BIG, FolderPrefs.MODE_TILE -> TILE_R_BIG * size
                     FolderPrefs.MODE_COLUMN -> TILE_R_COLUMN * size
                     else -> TILE_R_ROW * size // row: rounded square corners like Big / Column, not a full pill
                 }
@@ -277,7 +277,7 @@ object GlassEngine {
     }
 
     /**
-     * Gives the folder its cells for the chosen home look (grid 1x1, big 2x2, row 3x1, column 1x2) and re-places it in
+     * Gives the folder its cells for the chosen home look (tile 3x3, big 2x2, row 3x1, column 1x2) and re-places it in
      * the CellLayout. Returns true if span / position changed: then save [info] with IModelWriter.updateItemInDatabase.
      */
     @JvmStatic
@@ -291,7 +291,8 @@ object GlassEngine {
             // Row: 4 full icons side by side from 4 apps (no half-empty mini slot); 5+ apps -> 3 icons + 2x2 small ones
             FolderPrefs.MODE_ROW -> if (count >= 4) 4 else 3
             FolderPrefs.MODE_BIG -> 4
-            else -> 9 // Grid: 3x3 slots, 8 icons + 4 small ones when there are more than 9 apps
+            FolderPrefs.MODE_TILE -> 9 // Tile: 3x3 slots, 8 icons + 4 small ones when there are more than 9 apps
+            else -> 9
         }
         return if (count > slots) slots - 1 + 4 else slots
     }
@@ -310,8 +311,8 @@ object GlassEngine {
         mode: Int, index: Int, numItems: Int,
         avail: Float, extraX: Float, extraY: Float, icon: Float, out: FloatArray
     ) {
-        val cols = when (mode) { FolderPrefs.MODE_ROW -> if (numItems >= 4) 4 else 3; FolderPrefs.MODE_BIG -> 2; FolderPrefs.MODE_GRID -> 3; else -> 1 }
-        val rows = when (mode) { FolderPrefs.MODE_COLUMN, FolderPrefs.MODE_GRID -> 3; FolderPrefs.MODE_BIG -> 2; else -> 1 }
+        val cols = when (mode) { FolderPrefs.MODE_ROW -> if (numItems >= 4) 4 else 3; FolderPrefs.MODE_BIG -> 2; FolderPrefs.MODE_TILE -> 3; else -> 1 }
+        val rows = when (mode) { FolderPrefs.MODE_COLUMN, FolderPrefs.MODE_TILE -> 3; FolderPrefs.MODE_BIG -> 2; else -> 1 }
         val slots = cols * rows
         val tileW = avail + extraX
         val tileH = avail + extraY
@@ -335,7 +336,7 @@ object GlassEngine {
             mini = (index - (slots - 1)).coerceIn(0, 3)
         }
         // icons sit close together (cap on the slot pitch) and the block is centred in the tile
-        val gap = when (mode) { FolderPrefs.MODE_BIG, FolderPrefs.MODE_GRID -> TILE_GAP_BIG; FolderPrefs.MODE_COLUMN -> TILE_GAP_COLUMN; else -> TILE_GAP_ROW }
+        val gap = when (mode) { FolderPrefs.MODE_BIG, FolderPrefs.MODE_TILE -> TILE_GAP_BIG; FolderPrefs.MODE_COLUMN -> TILE_GAP_COLUMN; else -> TILE_GAP_ROW }
         // a Big folder that is not full (4 apps or fewer) looks loose: tighter pitch so the icons sit together
         val loose = fewBig
         val pitchGap = if (loose) TILE_GAP_BIG_FEW else gap
@@ -359,7 +360,7 @@ object GlassEngine {
             val marginX = (tileW - pitchX - c) / 2f
             pitchY = maxOf(pitchX, tileH - 2f * marginX - c)
         }
-        if (mode == FolderPrefs.MODE_GRID) {
+        if (mode == FolderPrefs.MODE_TILE) {
             // 3x3 tile: icon = GRID_ICON_RATIO of the tile, fixed gap, same margin on all four sides
             val ref = minOf(tileW, tileH)
             c = GRID_ICON_RATIO * ref
@@ -380,7 +381,7 @@ object GlassEngine {
             size = 0.46f * c
         }
         // measured on device: Big folder icons are drawn about 11% smaller than the scale asked for, so ask for more
-        val k = if (mode == FolderPrefs.MODE_BIG || mode == FolderPrefs.MODE_GRID) 1f / BIG_RENDER_FACTOR else 1f
+        val k = if (mode == FolderPrefs.MODE_BIG || mode == FolderPrefs.MODE_TILE) 1f / BIG_RENDER_FACTOR else 1f
         // the bigger asked box is anchored at its top-left, so the visible icon sat (k-1)/2 right and down of where it
         // should be (that was the extra padding on top / left). Move the box back so the visible icon is centred.
         x -= size * (k - 1f) / 2f
@@ -404,8 +405,8 @@ object GlassEngine {
     // Big folder (2x2) look, as fractions of the tile: icon size, slot pitch; Y stretch for tiles taller than wide
     private const val BIG_ICON_RATIO = 0.36f
     // Grid (3x3 cells) look: icon size and gap as fractions of the tile (3 icons + 2 gaps + margins = 1)
-    private const val GRID_ICON_RATIO = 0.26f
-    private const val GRID_GAP_RATIO = 0.06f
+    private const val GRID_ICON_RATIO = 0.285f
+    private const val GRID_GAP_RATIO = 0.045f
     private const val BIG_GAP_RATIO = 0.075f // gap between the big-folder icons, x tile size
     // drawn icon size / asked icon size on the device (0.89 measured); raise it if icons come out too big
     private const val BIG_RENDER_FACTOR = 0.89f
@@ -488,9 +489,9 @@ object GlassEngine {
     @JvmStatic
     fun folderSizeMode(folderId: Long): Int = Guard.run(TAG, 0) { FolderPrefs.sizeMode(folderId) }
 
-    /** HOME SCREEN folder icon: 0 = 3x3 square (1 cell), 1 = row (3x1 cells), 2 = column (1x2 cells), 3 = big (2x2 cells). */
+    /** HOME SCREEN folder icon: 4 = 3x3 tile (3x3 cells, default), 1 = row (3x1 cells), 2 = column (1x2 cells), 3 = big (2x2 cells). */
     @JvmStatic
-    fun folderHomeMode(folderId: Long): Int = Guard.run(TAG, 0) { FolderPrefs.homeMode(folderId) }
+    fun folderHomeMode(folderId: Long): Int = Guard.run(TAG, FolderPrefs.MODE_TILE) { FolderPrefs.homeMode(folderId) }
 
     /**
      * Style used for folders whose own style is 0 (the stock circle): 1 = rounded square with the 3x3 grid preview.

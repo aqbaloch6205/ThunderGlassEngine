@@ -123,9 +123,9 @@ internal class FolderEditSheet(
     private var nameInitial = initialName
 
     private companion object {
-        // home screen: normal 1x1, big 2x2, row 3x1, column 1x2 cells.  open folder: grid / big / row / column.
-        val HOME_MODES = intArrayOf(FolderPrefs.MODE_GRID, FolderPrefs.MODE_BIG, FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN)
-        val HOME_NAMES = arrayOf("Grid", "Big", "Row", "Column")
+        // home screen: tile 3x3, big 2x2, row 3x1, column 1x2 cells.  open folder: grid / big / row / column.
+        val HOME_MODES = intArrayOf(FolderPrefs.MODE_TILE, FolderPrefs.MODE_BIG, FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN)
+        val HOME_NAMES = arrayOf("3x3", "Big", "Row", "Column")
         val OPEN_MODES = intArrayOf(FolderPrefs.MODE_GRID, FolderPrefs.MODE_BIG, FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN)
         val OPEN_NAMES = arrayOf("Grid", "Big", "Row", "Column")
     }
@@ -257,7 +257,7 @@ internal class FolderEditSheet(
         private class Mini(val isHome: Boolean) {
             var cols = 3f
             var rows = 3f
-            var target = FolderPrefs.MODE_GRID
+            var target = FolderPrefs.MODE_TILE
             var animator: ValueAnimator? = null
         }
 
@@ -352,7 +352,7 @@ internal class FolderEditSheet(
             val tc = colsFor(m.target, m.isHome)
             val tr = when (m.target) { FolderPrefs.MODE_ROW -> 1; FolderPrefs.MODE_BIG -> 2; else -> 3 }
             val slots = tc * tr
-            val line = m.target != FolderPrefs.MODE_GRID
+            val line = m.target != FolderPrefs.MODE_GRID && m.target != FolderPrefs.MODE_TILE
             if (m.isHome && line && count > slots) {
                 // more apps than slots: (slots - 1) normal icons + 4 small icons in the last slot (Row: 3 + 4), rest in the folder
                 for (slot in 0 until slots - 1) drawTile(canvas, left, top, pad, cell, gap, tc, slot, slot)

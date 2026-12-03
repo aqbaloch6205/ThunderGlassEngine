@@ -9,7 +9,7 @@ import com.thunder.glass.internal.findField
 
 /**
  * Home-screen folder shapes that cover several grid cells:
- *   grid (stock) 1x1, big 2x2, row 3x1, column 1x2.
+ *   tile 3x3, big 2x2, row 3x1, column 1x2.
  * Works on the launcher's own CellLayout / FolderInfo through reflection (names are not obfuscated in Launcher3),
  * so the engine needs no compile-time dependency on the launcher.
  */
@@ -26,19 +26,19 @@ internal object FolderSpan {
     const val ROW_EXTRA_W = BIG_EXTRA_W
 
     fun wantX(mode: Int) = when (mode) {
-        FolderPrefs.MODE_ROW, FolderPrefs.MODE_GRID -> 3
+        FolderPrefs.MODE_ROW, FolderPrefs.MODE_TILE -> 3
         FolderPrefs.MODE_BIG -> 2
         else -> 1
     }
 
     fun wantY(mode: Int) = when (mode) {
-        FolderPrefs.MODE_GRID -> 3
+        FolderPrefs.MODE_TILE -> 3
         FolderPrefs.MODE_COLUMN, FolderPrefs.MODE_BIG -> 2
         else -> 1
     }
 
     private fun modeOf(info: Any?): Int {
-        val id = info.field("id") as? Int ?: return FolderPrefs.MODE_GRID
+        val id = info.field("id") as? Int ?: return FolderPrefs.MODE_TILE
         return FolderPrefs.homeMode(id.toLong())
     }
 
@@ -63,8 +63,8 @@ internal object FolderSpan {
         val base = step * (cells - 1)
         // Row and Big tiles overhang their cells by the same amount, so their left / right edges line up with each other
         if (mode == FolderPrefs.MODE_ROW) return (base + step * ROW_EXTRA_W).toInt()
-        // Grid (3x3 cells) gets the same side overhang as Big, so the edges line up
-        return if (mode == FolderPrefs.MODE_BIG || mode == FolderPrefs.MODE_GRID) (base + step * BIG_EXTRA_W).toInt() else base.toInt()
+        // Tile (3x3 cells) gets the same side overhang as Big, so the edges line up
+        return if (mode == FolderPrefs.MODE_BIG || mode == FolderPrefs.MODE_TILE) (base + step * BIG_EXTRA_W).toInt() else base.toInt()
     }
 
     /** Extra height (px) of the shape beyond one cell (same rule as [extraX]). */
@@ -83,7 +83,7 @@ internal object FolderSpan {
         else v.height / sy * (cells - 1)
         // Big (2x2) tile is square like the HyperOS one: never taller than it is wide (the preview square is the same
         // size on both axes, so equal extra = equal side). The folder name then sits right under the shape.
-        return if (mode == FolderPrefs.MODE_BIG || mode == FolderPrefs.MODE_GRID) minOf(base, extraX(v)) else base
+        return if (mode == FolderPrefs.MODE_BIG || mode == FolderPrefs.MODE_TILE) minOf(base, extraX(v)) else base
     }
 
     /** The folder name sits under the shape, not in the middle of it. */
@@ -131,8 +131,8 @@ internal object FolderSpan {
         }
         if (chosen == null) {
             layout.call("markCellsAsOccupiedForView", icon)
-            // Grid is the default look of every folder: stay 1x1 quietly instead of toasting on every bind
-            if (mode != FolderPrefs.MODE_GRID) try {
+            // Tile is the default look of every folder: stay quiet instead of toasting on every bind
+            if (mode != FolderPrefs.MODE_TILE) try {
                 Toast.makeText(icon.context, "Not enough free space next to this folder", Toast.LENGTH_SHORT).show()
             } catch (_: Throwable) {
             }
