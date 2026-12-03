@@ -272,6 +272,13 @@ object GlassEngine {
     @JvmStatic
     fun folderSizeMode(folderId: Long): Int = Guard.run(TAG, 0) { FolderPrefs.sizeMode(folderId) }
 
+    /**
+     * Style used for folders whose own style is 0 (the stock circle): 1 = rounded square with the 3x3 grid preview.
+     * Turn off with `settings put system thunder_glass_folder_square 0`.
+     */
+    @JvmStatic
+    fun defaultFolderStyle(): Int = if (ModulePrefs.boolean("folder_square", true)) 1 else 0
+
     // ------------------------------------------------------------------ View.draw underlay (patch View.draw)
 
     /** First line of View.draw(Canvas). Returns a token (may be null) for [endViewDraw]. */

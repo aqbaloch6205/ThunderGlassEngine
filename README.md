@@ -47,6 +47,7 @@ Example: `settings put system thunder_glass_tile_tint 40`. Default for `enabled`
 | `PreviewBackground.drawBackground` (start; closed folder icon) | `if (drawFolderIcon(view, canvas, style, previewSize, scale, offX, offY, scaledRadius, clipPathOrNull)) skip stock fill` |
 | `Folder.dispatchDraw` (open folder panel) | `if (drawFolderPanel(this, canvas)) skip BlurBackgroundHelper + mBackground` |
 | long-press popup of a folder (`FolderSystemShortcuts`) | `PopupData` "Customize folder" -> `FolderStylePickerSheet.Companion.show` -> `showFolderEditor` |
+| `FolderIcon.getFolderStyle` (style 0 -> default) | `defaultFolderStyle()`; setting `folder_square` (0/1, default 1) |
 | `AuthRippleView.onDraw`, `LightRevealScrim.onDraw` | `if (mutesStockRipple()) return` |
 | `WiredChargingRippleController.startRipple` | `if (onWiredChargingRipple(this)) return` |
 | `WirelessChargingLayout.onLayout` (after) | `onWirelessChargingLayout(this)` |
