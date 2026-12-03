@@ -287,7 +287,9 @@ object GlassEngine {
     @JvmStatic
     fun folderMaxPreview(mode: Int, count: Int): Int {
         val slots = when (mode) {
-            FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN -> 3
+            FolderPrefs.MODE_COLUMN -> 3
+            // Row: 4 full icons side by side from 4 apps (no half-empty mini slot); 5+ apps -> 3 icons + 2x2 small ones
+            FolderPrefs.MODE_ROW -> if (count >= 4) 4 else 3
             FolderPrefs.MODE_BIG -> 4
             else -> return 9
         }
@@ -308,7 +310,7 @@ object GlassEngine {
         mode: Int, index: Int, numItems: Int,
         avail: Float, extraX: Float, extraY: Float, icon: Float, out: FloatArray
     ) {
-        val cols = when (mode) { FolderPrefs.MODE_ROW -> 3; FolderPrefs.MODE_BIG -> 2; else -> 1 }
+        val cols = when (mode) { FolderPrefs.MODE_ROW -> if (numItems >= 4) 4 else 3; FolderPrefs.MODE_BIG -> 2; else -> 1 }
         val rows = when (mode) { FolderPrefs.MODE_COLUMN -> 3; FolderPrefs.MODE_BIG -> 2; else -> 1 }
         val slots = cols * rows
         val tileW = avail + extraX
@@ -325,7 +327,7 @@ object GlassEngine {
             else -> TILE_ICON
         }
         var c = iconK * minOf(slotW, slotH)
-        if (slotH * 1.25f < slotW) c = maxOf(c, TILE_ICON_WIDE * slotH)
+        if (slotH * 1.25f < slotW || mode == FolderPrefs.MODE_ROW) c = maxOf(c, TILE_ICON_WIDE * slotH)
         var slot = index
         var mini = -1
         if (numItems > slots && index >= slots - 1) {
@@ -337,10 +339,16 @@ object GlassEngine {
         // a Big folder that is not full (4 apps or fewer) looks loose: tighter pitch so the icons sit together
         val loose = fewBig
         val pitchGap = if (loose) TILE_GAP_BIG_FEW else gap
-        // Row: icons sit exactly on the grid columns (pitch = one cell width), like the apps and folders around it.
-        // extraX = 2 cells + ROW_EXTRA_W cells, so one cell = extraX / (2 + ROW_EXTRA_W).
-        var pitchX = if (mode == FolderPrefs.MODE_ROW && extraX > 0f) extraX / (2f + FolderSpan.ROW_EXTRA_W)
-        else minOf(slotW, c * pitchGap)
+        // Row: with 3 or fewer apps the icons sit exactly on the grid columns (pitch = one cell width). From 4 apps the
+        // 4 icons are spread evenly with the same margin at the left / right as at the top / bottom.
+        // (3 apps: extraX = 2 cells + ROW_EXTRA_W cells, so one cell = extraX / (2 + ROW_EXTRA_W).)
+        var pitchX = if (mode == FolderPrefs.MODE_ROW && extraX > 0f) {
+            if (cols >= 4) {
+                val vis = ROW_VISIBLE * c
+                val m = ((tileH - vis) / 2f).coerceAtLeast(0f)
+                (tileW - 2f * m - vis) / (cols - 1)
+            } else extraX / (2f + FolderSpan.ROW_EXTRA_W)
+        } else minOf(slotW, c * pitchGap)
         var pitchY = minOf(slotH, c * pitchGap)
         if (mode == FolderPrefs.MODE_BIG) {
             // 2x2 tile: icon = BIG_ICON_RATIO of the tile, fixed gap between icons. The Y pitch is derived so the margin
@@ -361,8 +369,6 @@ object GlassEngine {
         if (mini >= 0) {
             x += (mini % 2) * 0.54f * c
             y += (mini / 2) * 0.54f * c
-            // only 2 small icons: one centred row instead of sticking to the top of the slot
-            if (numItems - (slots - 1) <= 2) y += 0.27f * c
             size = 0.46f * c
         }
         // measured on device: Big folder icons are drawn about 11% smaller than the scale asked for, so ask for more
@@ -378,6 +384,8 @@ object GlassEngine {
 
     // tile look constants (taken from the old folder_tile_fix FolderIcon)
     private const val TILE_PAD = 0.07f
+    // visible icon size / asked icon size in the Row folder (measured: 130px drawn for 145px asked)
+    private const val ROW_VISIBLE = 0.9f
     // Column (1x3) folder: smaller inner padding and bigger icons, so left/right space is not much more than top/bottom
     private const val TILE_PAD_COLUMN = 0.05f
     private const val TILE_ICON_COLUMN = 0.92f
