@@ -24,7 +24,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * "Edit folder" bottom sheet: name field, live preview and TWO rows of size choices (grid / row / column):
+ * "Edit folder" bottom sheet: name field, live preview and TWO rows of size choices (grid / big / row / column), each with a title under its icon:
  * one for the folder icon on the home screen, one for the opened folder.
  * Plain Views only, so it can live in the engine and be called from any launcher.
  */
@@ -123,11 +123,11 @@ internal class FolderEditSheet(
     private var nameInitial = initialName
 
     private companion object {
-        // home screen: normal 1x1, big 2x2, row 3x1, column 1x2 cells.  open folder: grid / row / column.
+        // home screen: normal 1x1, big 2x2, row 3x1, column 1x2 cells.  open folder: grid / big / row / column.
         val HOME_MODES = intArrayOf(FolderPrefs.MODE_GRID, FolderPrefs.MODE_BIG, FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN)
         val HOME_NAMES = arrayOf("Grid", "Big", "Row", "Column")
-        val OPEN_MODES = intArrayOf(FolderPrefs.MODE_GRID, FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN)
-        val OPEN_NAMES = arrayOf("Grid", "Row", "Column")
+        val OPEN_MODES = intArrayOf(FolderPrefs.MODE_GRID, FolderPrefs.MODE_BIG, FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN)
+        val OPEN_NAMES = arrayOf("Grid", "Big", "Row", "Column")
     }
 
     private fun lp(top: Float) = LinearLayout.LayoutParams(
@@ -210,7 +210,7 @@ internal class FolderEditSheet(
             }
         }
         modes.forEachIndexed { i, m ->
-            val b = SizeButton(activity, m, night, accent).also {
+            val b = SizeButton(activity, m, names[i], night, accent, textColor, subColor).also {
                 it.contentDescription = names[i]
                 it.selectedMode = (m == current)
                 it.setOnClickListener {
@@ -219,7 +219,7 @@ internal class FolderEditSheet(
                 }
             }
             buttons += b
-            holder.addView(b, LinearLayout.LayoutParams(0, dpi(64f), 1f).apply {
+            holder.addView(b, LinearLayout.LayoutParams(0, dpi(84f), 1f).apply {
                 if (i > 0) marginStart = dpi(8f)
             })
         }
@@ -383,9 +383,11 @@ internal class FolderEditSheet(
         }
     }
 
-    /** One of the three size choices (one set per row), drawn as a dot glyph. */
-    private class SizeButton(context: Context, val mode: Int, private val night: Boolean, private val accent: Int) :
-        View(context) {
+    /** One of the four size choices (one set per row): a dot glyph with its title (Grid / Big / Row / Column) below. */
+    private class SizeButton(
+        context: Context, val mode: Int, private val title: String, private val night: Boolean,
+        private val accent: Int, private val titleColor: Int, private val titleDim: Int
+    ) : View(context) {
 
         var selectedMode = false
             set(value) { field = value; invalidate() }
@@ -393,6 +395,10 @@ internal class FolderEditSheet(
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            textSize = 12f * resources.displayMetrics.scaledDensity
+        }
         private val rect = RectF()
 
         override fun onDraw(canvas: Canvas) {
@@ -419,14 +425,19 @@ internal class FolderEditSheet(
             val rows = when (mode) { FolderPrefs.MODE_ROW -> 1; FolderPrefs.MODE_BIG -> 2; else -> 3 }
             val gw = cols * s + (cols - 1) * g
             val gh = rows * s + (rows - 1) * g
+            // glyph sits in the upper part, the title under it
+            val titleH = 22f * d
             val x0 = (w - gw) / 2f
-            val y0 = (h - gh) / 2f
+            val y0 = (h - titleH - gh) / 2f + 2f * d
             for (r in 0 until rows) for (c in 0 until cols) {
                 val x = x0 + c * (s + g)
                 val y = y0 + r * (s + g)
                 rect.set(x, y, x + s, y + s)
                 canvas.drawRoundRect(rect, 2.5f * d, 2.5f * d, dot)
             }
+            titlePaint.color = if (selectedMode) titleColor else titleDim
+            titlePaint.isFakeBoldText = selectedMode
+            canvas.drawText(title, w / 2f, h - 10f * d, titlePaint)
         }
     }
 }

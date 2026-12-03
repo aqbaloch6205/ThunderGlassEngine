@@ -6,9 +6,9 @@ import com.thunder.glass.internal.HostApplication
 /**
  * Per-folder layout modes, kept in the launcher's own SharedPreferences (no DB column needed).
  *
- * A folder has TWO independent modes (both use GRID / ROW / COLUMN):
- *  - size mode ("open")  : how the icons are arranged inside the opened folder panel
- *  - home mode ("home")  : how the closed folder looks on the home screen (3x3 square, 1x3 wide pill, 3x1 tall pill)
+ * A folder has TWO independent modes (both use GRID / BIG / ROW / COLUMN):
+ *  - size mode ("open")  : how the icons are arranged inside the opened folder panel (Big = 2x2)
+ *  - home mode ("home")  : how the closed folder looks on the home screen (3x3 square, 2x2 big, 1x3 wide pill, 3x1 tall pill)
  */
 internal object FolderPrefs {
 
@@ -34,7 +34,7 @@ internal object FolderPrefs {
     }
 
     /** Opened folder layout. */
-    fun sizeMode(folderId: Long, context: Context? = null): Int = read("size_$folderId", context, MODE_COLUMN)
+    fun sizeMode(folderId: Long, context: Context? = null): Int = read("size_$folderId", context, MODE_BIG)
 
     fun setSizeMode(context: Context, folderId: Long, mode: Int) = write(context, "size_$folderId", mode)
 
