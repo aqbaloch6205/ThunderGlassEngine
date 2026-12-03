@@ -360,7 +360,9 @@ object GlassEngine {
         }
         out[0] = x
         out[1] = y
-        out[2] = if (icon > 0f) size / icon else 1f
+        // measured on device: Big folder icons are drawn about 11% smaller than the scale asked for, so ask for more
+        val k = if (mode == FolderPrefs.MODE_BIG) 1f / BIG_RENDER_FACTOR else 1f
+        out[2] = if (icon > 0f) size / icon * k else 1f
     }
 
     // tile look constants (taken from the old folder_tile_fix FolderIcon)
@@ -371,6 +373,8 @@ object GlassEngine {
     private const val TILE_ICON_BIG = 0.94f
     // Big folder (2x2) look, as fractions of the tile: icon size, slot pitch; Y stretch for tiles taller than wide
     private const val BIG_ICON_RATIO = 0.38f
+    // drawn icon size / asked icon size on the device (0.89 measured); raise it if icons come out too big
+    private const val BIG_RENDER_FACTOR = 0.89f
     private const val BIG_PITCH_RATIO = 0.456f
     private const val BIG_PITCH_Y_STRETCH = 1.10f
     // icon size in a Big folder with 4 apps or fewer (x smaller slot side); try 0.80 .. 0.92
