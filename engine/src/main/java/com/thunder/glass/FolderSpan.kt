@@ -58,14 +58,9 @@ internal object FolderSpan {
         val sy = info.field("spanY") as? Int ?: 1
         if (sy <= 1 || v.height <= 0) return 0
         val cells = minOf(sy, wantY(mode))
-        val full = v.height / sy * (cells - 1)
-        // Big (2x2) keeps the old near-square tile: this grid's rows are taller than the old one's, so cap the
-        // height at ~1.1 x the extra width instead of filling both rows.
-        if (mode == FolderPrefs.MODE_BIG) return minOf(full, (extraX(view) * BIG_ASPECT).toInt())
-        return full
+        // the tile fills every occupied row, like the old folder tile: Big / Column / neighbours all end on the same line
+        return v.height / sy * (cells - 1)
     }
-
-    private const val BIG_ASPECT = 1.1f
 
     /** The folder name sits under the shape, not in the middle of it. */
     fun placeLabel(view: View) {
