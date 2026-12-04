@@ -276,6 +276,32 @@ object GlassEngine {
         Guard.run(TAG, Unit) { FolderSpan.placeLabel(view) }
     }
 
+    // ------------------------------------------------------------------ closed folder: swipe to flip pages
+
+    /** FolderIcon.onTouchEvent: swipe left / right on a closed folder flips its preview page. True = event consumed. */
+    @JvmStatic
+    fun folderSwipe(view: View, event: MotionEvent): Boolean = Guard.run(TAG, false) { FolderPreviewPager.onTouch(view, event) }
+
+    /** PreviewItemManager.draw: fade + zoom while the page changes (dim 0 = nothing to do). */
+    @JvmStatic
+    fun folderPreviewBegin(view: View, canvas: Canvas, dim: Float) {
+        Guard.run(TAG, Unit) { FolderPreviewPager.begin(view, canvas, dim) }
+    }
+
+    /** PreviewItemManager.onFolderClose: show the page the folder was closed on. */
+    @JvmStatic
+    fun folderPreviewGoto(view: View, page: Int) {
+        Guard.run(TAG, Unit) { FolderPreviewPager.goTo(view, page, true) }
+    }
+
+    /** Keeps the shown page inside 0 until page count (apps may have been removed). */
+    @JvmStatic
+    fun folderClampPage(view: View, page: Int): Int = Guard.run(TAG, 0) { FolderPreviewPager.clampPage(view, page) }
+
+    /** Index of the first app on the page the closed folder shows (0 for page 1). */
+    @JvmStatic
+    fun folderPageStart(view: View): Int = Guard.run(TAG, 0) { FolderPreviewPager.pageStart(view) }
+
     /**
      * Gives the folder its cells for the chosen home look (tile 3x3 icons in 2x2 cells, big 2x2, row 3x1, column 1x2) and re-places it in
      * the CellLayout. Returns true if span / position changed: then save [info] with IModelWriter.updateItemInDatabase.

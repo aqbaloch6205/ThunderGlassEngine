@@ -1,0 +1,200 @@
+package com.thunder.glass
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.graphics.Canvas
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
+import com.thunder.glass.internal.call
+import com.thunder.glass.internal.field
+import com.thunder.glass.internal.findField
+import java.util.WeakHashMap
+import kotlin.math.abs
+
+/**
+ * Closed home-screen folder: swipe left / right on the folder to flip through its pages without opening it.
+ * Page change look = fade + zoom (the old page shrinks and fades out, the new one grows in). No slide.
+ *
+ * State lives in two fields added to PreviewItemManager by the smali patch: `mPage` (Int) and `mPageDim` (Float,
+ * 0 = normal, 1 = fully faded out). Everything else is reflection on the launcher's own classes.
+ */
+internal object FolderPreviewPager {
+
+    /** Last page -> first page (and back) instead of stopping at the end. */
+    private const val WRAP = true
+    private const val OUT_MS = 110L
+    private const val IN_MS = 170L
+    /** Preview scale while fully faded out. */
+    private const val MIN_SCALE = 0.86f
+
+    private class State {
+        var downX = 0f
+        var downY = 0f
+        var tracking = false
+        var active = false
+        var pending = -1
+        var anim: ValueAnimator? = null
+    }
+
+    private val states = WeakHashMap<View, State>()
+
+    private fun state(icon: View) = states.getOrPut(icon) { State() }
+
+    private fun manager(icon: View): Any? = icon.field("mPreviewItemManager")
+
+    private fun perPage(icon: View): Int = icon.field("mPreviewVerifier").call("getMaxItemsPerPage") as? Int ?: 0
+
+    fun pageCount(icon: View): Int {
+        val contents = icon.field("mInfo").call("getContents") as? List<*> ?: return 1
+        val per = perPage(icon)
+        if (per <= 0) return 1
+        return maxOf(1, (contents.size + per - 1) / per)
+    }
+
+    private fun getPage(mgr: Any?): Int = mgr?.javaClass?.findField("mPage")?.getInt(mgr) ?: 0
+
+    private fun setPage(mgr: Any?, page: Int) {
+        mgr?.javaClass?.findField("mPage")?.setInt(mgr, page)
+    }
+
+    private fun getDim(mgr: Any?): Float = mgr?.javaClass?.findField("mPageDim")?.getFloat(mgr) ?: 0f
+
+    private fun setDim(mgr: Any?, dim: Float) {
+        mgr?.javaClass?.findField("mPageDim")?.setFloat(mgr, dim)
+    }
+
+    fun clampPage(icon: View, page: Int): Int = page.coerceIn(0, pageCount(icon) - 1)
+
+    /** Index of the first app of the page the closed folder is showing. */
+    fun pageStart(icon: View): Int = getPage(manager(icon)) * perPage(icon)
+
+    private fun folderOpen(icon: View): Boolean = icon.field("mFolder").call("isOpen") == true
+
+    /** Shows [page] in the closed folder. Used by the swipe and when the folder closes on another page. */
+    fun goTo(icon: View, page: Int, animate: Boolean) {
+        val mgr = manager(icon) ?: return
+        val s = state(icon)
+        val target = clampPage(icon, page)
+        val current = if (s.pending >= 0) s.pending else getPage(mgr)
+        if (target == current && getDim(mgr) == 0f) return
+        s.anim?.cancel()
+        s.pending = target
+        if (!animate || !icon.isAttachedToWindow) {
+            setPage(mgr, target)
+            setDim(mgr, 0f)
+            s.pending = -1
+            icon.call("updatePreviewItems", false)
+            icon.invalidate()
+            return
+        }
+        val out = ValueAnimator.ofFloat(getDim(mgr), 1f).apply {
+            duration = OUT_MS
+            interpolator = AccelerateInterpolator()
+            addUpdateListener {
+                setDim(mgr, it.animatedValue as Float)
+                icon.invalidate()
+            }
+        }
+        out.addListener(object : AnimatorListenerAdapter() {
+            private var cancelled = false
+            override fun onAnimationCancel(animation: Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: Animator) {
+                if (cancelled) return
+                setPage(mgr, target)
+                s.pending = -1
+                icon.call("updatePreviewItems", false)
+                val inAnim = ValueAnimator.ofFloat(1f, 0f).apply {
+                    duration = IN_MS
+                    interpolator = DecelerateInterpolator()
+                    addUpdateListener {
+                        setDim(mgr, it.animatedValue as Float)
+                        icon.invalidate()
+                    }
+                }
+                s.anim = inAnim
+                inAnim.start()
+            }
+        })
+        s.anim = out
+        out.start()
+    }
+
+    /** Call from FolderIcon.onTouchEvent. Returns true when the swipe consumed the event. */
+    fun onTouch(icon: View, ev: MotionEvent): Boolean {
+        val s = state(icon)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                s.downX = ev.x
+                s.downY = ev.y
+                s.active = false
+                s.tracking = pageCount(icon) > 1 && !folderOpen(icon)
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!s.tracking) return false
+                if (!s.active) {
+                    val dx = ev.x - s.downX
+                    val dy = ev.y - s.downY
+                    val slop = ViewConfiguration.get(icon.context).scaledTouchSlop
+                    if (abs(dx) <= slop || abs(dx) <= abs(dy) * 1.3f) return false
+                    s.active = true
+                    // keep the workspace from taking the swipe and flipping the home page
+                    icon.parent?.requestDisallowInterceptTouchEvent(true)
+                    icon.cancelLongPress()
+                    icon.isPressed = false
+                    val cancel = MotionEvent.obtain(ev)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    icon.call("onDelegateTouchEvent", cancel)
+                    cancel.recycle()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val wasActive = s.active
+                s.active = false
+                s.tracking = false
+                if (!wasActive) return false
+                val dx = ev.x - s.downX
+                val slop = ViewConfiguration.get(icon.context).scaledTouchSlop
+                if (abs(dx) > slop * 2) {
+                    val count = pageCount(icon)
+                    val from = if (s.pending >= 0) s.pending else getPage(manager(icon))
+                    var next = from + if (dx < 0) 1 else -1
+                    if (WRAP) next = (next + count) % count
+                    goTo(icon, next, true)
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                val wasActive = s.active
+                s.active = false
+                s.tracking = false
+                return wasActive
+            }
+        }
+        return s.active
+    }
+
+    /** Call at the start of PreviewItemManager.draw: applies fade + zoom while the page changes. */
+    @Suppress("DEPRECATION")
+    fun begin(icon: View, canvas: Canvas, dim: Float) {
+        if (dim <= 0f) return
+        val bg = icon.field("mBackground")
+        val size = bg.field("previewSize") as? Int ?: icon.width
+        val offX = bg.field("basePreviewOffsetX") as? Int ?: 0
+        val offY = bg.field("basePreviewOffsetY") as? Int ?: 0
+        val cx = offX + (size + FolderSpan.extraX(icon)) / 2f
+        val cy = offY + (size + FolderSpan.extraY(icon)) / 2f
+        val d = dim.coerceIn(0f, 1f)
+        canvas.saveLayerAlpha(0f, 0f, icon.width.toFloat(), icon.height.toFloat(), ((1f - d) * 255f).toInt())
+        val sc = 1f - (1f - MIN_SCALE) * d
+        canvas.scale(sc, sc, cx, cy)
+    }
+}
