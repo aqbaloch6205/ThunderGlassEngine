@@ -4,13 +4,14 @@ import android.app.Notification
 import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.thunder.glass.internal.GlassLog
 import com.thunder.glass.internal.call
 import com.thunder.glass.internal.field
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * OEM style unread badge built from notifications, but sticky: a notification that the user swipes away (or clears all)
- * keeps counting. It stops counting when the app cancels it (chat read), the user taps it, or the user opens the app
+ * keeps counting (any removal reason except read / app cancel / click / package events). It stops counting when the app cancels it (chat read), the user taps it, or the user opens the app
  * from the launcher (onIconClick). The total per app is published through [BadgeStore] (persisted + live refresh).
  *
  * Per app: max( sum of normal notifications, number written in a group summary such as "25 new messages" ).
@@ -25,8 +26,14 @@ internal object NotifTracker {
     private val msgRegex = Regex("(\\d{1,4})\\s*\\+?\\s*(?:new\\s+|unread\\s+)?(?:messages?|msgs?)", RegexOption.IGNORE_CASE)
     private val anyRegex = Regex("(\\d{1,4})\\s*\\+?\\s*(?:new\\s+|unread\\s+)?(?:chats?|conversations?)", RegexOption.IGNORE_CASE)
 
-    // NotificationListenerService.REASON_* that mean "the user only swept it away": keep counting
-    private val keepReasons = setOf(2 /*CANCEL*/, 3 /*CANCEL_ALL*/, 10 /*LISTENER_CANCEL*/, 11 /*LISTENER_CANCEL_ALL*/)
+    // NotificationListenerService.REASON_* that mean "read / gone for good": the badge stops counting it.
+    // Everything else (swipe 2, clear all 3, listener cancel 10/11, group summary cancelled 12, optimization 13, snoozed 18 ...)
+    // only means the notification left the shade, so it keeps counting.
+    private val dropReasons = setOf(
+        1 /*CLICK*/, 5 /*PACKAGE_CHANGED*/, 6 /*USER_STOPPED*/, 7 /*PACKAGE_BANNED*/,
+        8 /*APP_CANCEL*/, 9 /*APP_CANCEL_ALL*/, 14 /*PACKAGE_SUSPENDED*/, 15 /*PROFILE_TURNED_OFF*/,
+        17 /*CHANNEL_BANNED*/, 20 /*CHANNEL_REMOVED*/, 21 /*CLEAR_DATA*/,
+    )
 
     private fun key(pkg: String, user: Int) = "$pkg|$user"
 
@@ -88,8 +95,10 @@ internal object NotifTracker {
     }
 
     fun onRemoved(ctx: Context, sbn: StatusBarNotification, reason: Int) {
-        if (reason in keepReasons) return
         val k = key(sbn.packageName, sbn.user.hashCode())
+        val drop = reason in dropReasons
+        GlassLog.d("badge removed ${sbn.packageName} reason=$reason drop=$drop total=${total(k)}")
+        if (!drop) return
         val m = apps[k] ?: return
         if (m.remove(sbn.key) == null) return
         publish(ctx, sbn.packageName, sbn.user.hashCode())
