@@ -4,9 +4,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
 import android.animation.ValueAnimator
-import android.graphics.LightingColorFilter
 import android.graphics.Outline
-import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.provider.Settings
@@ -71,7 +69,6 @@ object FolderMotion {
     private const val OPEN_RADIUS_DP = 26f
     private const val CLOSED_RADIUS_RATIO = 0.33f
     private const val DEPTH_SCALE = 0.04f
-    private const val DEPTH_DIM = 0.12f
     private const val INTERRUPT_WINDOW_NS = 300_000_000L
 
     private class Sp(var x: Float, var v: Float) {
@@ -102,7 +99,6 @@ object FolderMotion {
         var origProvider: ViewOutlineProvider? = null
         var origClip = false
         var deps: List<Dep>? = null
-        val dimPaint = Paint()
         var listener = false
     }
 
@@ -170,7 +166,6 @@ object FolderMotion {
             try {
                 e.view.scaleX = e.sx
                 e.view.scaleY = e.sy
-                e.view.setLayerType(e.layer, null)
             } catch (_: Throwable) {
             }
         }
@@ -188,20 +183,17 @@ object FolderMotion {
                 n.contains("Popup") || n.contains("Arrow")
             ) continue
             list.add(Dep(c, c.layerType, c.scaleX, c.scaleY))
-            c.setLayerType(View.LAYER_TYPE_HARDWARE, st.dimPaint)
         }
         st.deps = list
     }
 
     private fun applyDepth(st: State, pc: Float) {
         val d = st.deps ?: return
-        val mul = (255f * (1f - DEPTH_DIM * pc)).toInt().coerceIn(0, 255)
-        st.dimPaint.colorFilter = LightingColorFilter((0xFF shl 24) or (mul shl 16) or (mul shl 8) or mul, 0)
+        // scale only: no dim, no hardware layer (the layer + colour filter was the source of the flicker)
         val f = 1f - DEPTH_SCALE * pc
         for (e in d) {
             e.view.scaleX = e.sx * f
             e.view.scaleY = e.sy * f
-            e.view.setLayerPaint(st.dimPaint)
         }
     }
 
