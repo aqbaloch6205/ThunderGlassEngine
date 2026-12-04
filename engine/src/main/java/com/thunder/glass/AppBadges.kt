@@ -82,7 +82,8 @@ internal object AppBadges {
         if (view.javaClass.findField("mDotInfo") == null) return false
         if (view.field("mForceHideDot") == true) return true
         val info = view.field("mDotInfo")
-        var scale = (view.field("mDotScale") as? Float) ?: 1f
+        var scale = (view.field("mDotParams").field("scale") as? Float)
+            ?: (view.field("mDotScale") as? Float) ?: 1f
         if (info == null || scale <= 0f) return true
         scale = scale.coerceAtMost(1f)
         val count = countOf(info)
