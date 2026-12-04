@@ -155,7 +155,9 @@ internal object AppBadges {
             val offY = (bg.field("basePreviewOffsetY") as? Int) ?: 0
             val w = size + FolderSpan.extraX(icon)
             val r = icon.resources.displayMetrics.density * 8f
-            draw(canvas, offX + w - r * 0.2f, offY + r * 0.2f, r, rest, scale, 1f)
+            // never past the folder view's own right edge (a wide tile used to push the badge onto the neighbouring folder)
+            val cx = minOf(offX + w - r * 0.2f, icon.width - r * 1.05f)
+            draw(canvas, cx, offY + r * 0.2f, r, rest, scale, 1f)
         }
         return true
     }
