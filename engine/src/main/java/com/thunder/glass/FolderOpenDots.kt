@@ -44,6 +44,8 @@ internal object FolderOpenDots {
         var parent: ViewGroup? = null
         var drawable: Drawable? = null
         var downHit = false
+        var listening = false
+        var autohide = true
     }
 
     private val states = WeakHashMap<View, State>()
@@ -80,8 +82,10 @@ internal object FolderOpenDots {
     fun apply(left: View?, right: View?, dots: View?) {
         if (dots == null) return
         val parent = dots.parent as? ViewGroup ?: return
-        // if the stock dots cannot be read, keep the stock look instead of showing nothing
-        if (readPages(dots) == null) return
+        // page count / position come from the folder's own pager (not from the stock dots' private fields);
+        // if that cannot be read, keep the stock look instead of showing nothing
+        val pg = pager(dots) ?: return
+        if (pageCount(pg) == null) return
 
         hide(left)
         hide(right)
@@ -99,35 +103,58 @@ internal object FolderOpenDots {
             parent.setOnTouchListener { _, ev -> onTouch(dots, s, ev) }
         }
         s.drawable?.setBounds(0, 0, parent.width, parent.height)
+        if (!s.listening) {
+            s.listening = true
+            // any scroll of the pager (swipe, tap on a dot, programmatic) updates the pills
+            pg.viewTreeObserver.addOnScrollChangedListener { sync(dots, s) }
+        }
+        sync(dots, s)
         parent.invalidate()
     }
 
-    /** Folder.animateOpen: dots show again for a moment. */
-    fun wake(folder: View) {
-        val dots = folder.field("mPageIndicator") as? View ?: return
-        val s = states[dots] ?: return
-        wake(dots, s)
-    }
-
-    /** Open folder pager scrolled: [pos] = page position (1.0 = second page, fractional while swiping). */
-    fun onScroll(folder: View, pos: Float) {
-        val dots = folder.field("mPageIndicator") as? View ?: return
-        val s = states[dots] ?: return
+    /** Reads the pager's position (fractional while swiping) and wakes the dots when it changed. */
+    private fun sync(dots: View, s: State) {
+        val pg = pager(dots) as? ViewGroup ?: return
+        val n = pageCount(pg) ?: return
+        val cur = (pg.call("getCurrentPage") as? Int) ?: 0
+        var pos = cur.toFloat()
+        if (pg.childCount > 1 && pg.width > 0) {
+            val pitch = (pg.getChildAt(1).left - pg.getChildAt(0).left).toFloat()
+            // relative to the current page's own rest scroll, so padding / centring offsets cancel out
+            val rest = (pg.call("getScrollForPage", cur) as? Int) ?: pg.getChildAt(cur.coerceIn(0, pg.childCount - 1)).left
+            if (pitch > 0f) pos = (cur + (pg.scrollX - rest) / pitch).coerceIn(0f, (n - 1).coerceAtLeast(0).toFloat())
+        }
         if (s.pos.isNaN() || abs(s.pos - pos) > 0.002f) {
             s.pos = pos
             wake(dots, s)
         }
     }
 
-    private fun wake(dots: View, s: State) {
-        s.anim?.cancel()
-        s.alpha = 1f
-        val autohide = try {
+    private fun pageCount(pager: View): Int? = pager.call("getPageCount") as? Int
+
+    /** Folder.animateOpen: dots show again for a moment. */
+    fun wake(folder: View) {
+        val dots = folder.field("mPageIndicator") as? View ?: return
+        val s = states[dots] ?: return
+        s.autohide = try {
             Settings.System.getInt(dots.context.contentResolver, "thunder_folder_dots_autohide", 1) != 0
         } catch (_: Throwable) {
             true
         }
-        if (autohide) {
+        wake(dots, s)
+    }
+
+    /** Open folder pager scrolled. */
+    fun onScroll(folder: View, @Suppress("UNUSED_PARAMETER") pos: Float) {
+        val dots = folder.field("mPageIndicator") as? View ?: return
+        val s = states[dots] ?: return
+        sync(dots, s)
+    }
+
+    private fun wake(dots: View, s: State) {
+        s.anim?.cancel()
+        s.alpha = 1f
+        if (s.autohide) {
             val a = ValueAnimator.ofFloat(1f, 0f).apply {
                 startDelay = HIDE_DELAY
                 duration = HIDE_MS
@@ -151,13 +178,6 @@ internal object FolderOpenDots {
         v.isFocusable = false
     }
 
-    /** (page count, active page) of the stock dots, or null when the fields are not there. */
-    private fun readPages(dots: View): IntArray? {
-        val n = dots.field("mNumPages") as? Int ?: return null
-        val a = dots.field("mActivePage") as? Int ?: return null
-        return intArrayOf(n, a)
-    }
-
     private fun pager(dots: View): View? {
         var v: Any? = dots.parent
         while (v is View) {
@@ -172,14 +192,14 @@ internal object FolderOpenDots {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val pad = 10f * dots.resources.displayMetrics.density
-                s.downHit = dots.visibility == View.VISIBLE && (readPages(dots)?.get(0) ?: 0) > 1 &&
+                s.downHit = dots.visibility == View.VISIBLE && (pager(dots)?.let { pageCount(it) } ?: 0) > 1 &&
                     ev.x >= dots.left - pad && ev.x <= dots.right + pad && ev.y >= dots.top - pad && ev.y <= dots.bottom + pad
                 return s.downHit
             }
             MotionEvent.ACTION_UP -> {
                 if (!s.downHit) return false
                 s.downHit = false
-                val count = readPages(dots)?.get(0) ?: return true
+                val count = pager(dots)?.let { pageCount(it) } ?: return true
                 val shown = minOf(count, MAX_SHOWN)
                 val density = dots.resources.displayMetrics.density
                 val pitch = (D + GAP) * density
@@ -204,12 +224,13 @@ internal object FolderOpenDots {
 
         override fun draw(canvas: Canvas) {
             if (dots.visibility != View.VISIBLE || s.alpha <= 0f) return
-            val p = readPages(dots) ?: return
-            val pos = if (s.pos.isNaN()) p[1].toFloat() else s.pos
+            val pg = pager(dots) ?: return
+            val count = pageCount(pg) ?: return
+            val pos = if (s.pos.isNaN()) ((pg.call("getCurrentPage") as? Int) ?: 0).toFloat() else s.pos
             drawPills(
                 canvas, paint,
                 dots.left + dots.width / 2f, dots.top + dots.height / 2f,
-                p[0], pos, dots.resources.displayMetrics.density, s.alpha
+                count, pos, dots.resources.displayMetrics.density, s.alpha
             )
         }
 

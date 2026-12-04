@@ -594,11 +594,24 @@ object GlassEngine {
 
     /** First line of View.draw(Canvas). Returns a token (may be null) for [endViewDraw]. */
     @JvmStatic
-    fun beginViewDraw(view: View, canvas: Canvas): Any? = ViewGlassUnderlay.beginDraw(view, canvas)
+    fun beginViewDraw(view: View, canvas: Canvas): Any? {
+        Guard.run(TAG, Unit) { AppBadges.begin(view) }
+        return ViewGlassUnderlay.beginDraw(view, canvas)
+    }
 
     /** Last line of View.draw(Canvas), in a finally. */
     @JvmStatic
-    fun endViewDraw(view: View, canvas: Canvas, token: Any?) = ViewGlassUnderlay.endDraw(view, canvas, token)
+    fun endViewDraw(view: View, canvas: Canvas, token: Any?) {
+        ViewGlassUnderlay.endDraw(view, canvas, token)
+        Guard.run(TAG, Unit) { AppBadges.end(view, canvas) }
+    }
+
+    /**
+     * FolderIcon.drawDot (first line): number badges per app on the closed folder's mini icons.
+     * Returns true when drawn: then return without the stock folder dot.
+     */
+    @JvmStatic
+    fun drawFolderBadges(icon: View, canvas: Canvas): Boolean = Guard.run(TAG, false) { AppBadges.drawFolder(icon, canvas) }
 
     /** View.drawableHotspotChanged(x, y) */
     @JvmStatic
