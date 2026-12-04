@@ -608,6 +608,7 @@ object GlassEngine {
         val pkg = (item.call("getTargetComponent") as? android.content.ComponentName)?.packageName ?: return@run stock
         val user = (item.field("user") as? android.os.UserHandle)?.hashCode() ?: return@run stock
         val ctx = provider.field("mContext") as? Context ?: return@run stock
+        com.thunder.glass.badge.BadgeReceiver.register(ctx)
         val loader = item.javaClass.classLoader
         // count kept by the badge store: the app's own count, or the sticky count from NotifTracker
         val count = com.thunder.glass.badge.BadgeStore.get(ctx, pkg, user) ?: 0
@@ -637,7 +638,10 @@ object GlassEngine {
     /** NotificationListener.onListenerConnected (last line). */
     @JvmStatic
     fun onNotifConnected(service: android.service.notification.NotificationListenerService) =
-        Guard.run(TAG, Unit) { com.thunder.glass.badge.NotifTracker.onConnected(service) }
+        Guard.run(TAG, Unit) {
+            com.thunder.glass.badge.BadgeReceiver.register(service)
+            com.thunder.glass.badge.NotifTracker.onConnected(service)
+        }
 
     /** BubbleTextView.performClick (first line): opening the app clears its sticky badge. */
     @JvmStatic

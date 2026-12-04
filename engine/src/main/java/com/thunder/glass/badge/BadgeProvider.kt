@@ -18,6 +18,7 @@ class BadgeProvider : ContentProvider() {
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         val ctx = context ?: return null
+        com.thunder.glass.internal.GlassLog.i("badge provider call: method=$method arg=$arg from=$callingPackage extras=${extras?.keySet()}")
         try {
             if (method == "setAppBadgeCount" || method == "setBadgeCount") {
                 val count = extras?.getInt("app_badge_count", -1)?.takeIf { it >= 0 }

@@ -72,7 +72,7 @@ internal object NotifTracker {
     }
 
     private fun publish(ctx: Context, pkg: String, user: Int) {
-        BadgeStore.set(ctx, pkg, user, total(key(pkg, user)))
+        BadgeStore.setTracked(ctx, pkg, user, total(key(pkg, user)))
     }
 
     /** Listener connected: seed from what is in the shade (only ever raises a count, never lowers a sticky one). */
@@ -84,7 +84,7 @@ internal object NotifTracker {
             val u = sbn.user.hashCode()
             val k = key(sbn.packageName, u)
             if (!done.add(k)) continue
-            val have = BadgeStore.get(service, sbn.packageName, u) ?: 0
+            val have = BadgeStore.getTracked(service, sbn.packageName, u) ?: 0
             if (total(k) > have) publish(service, sbn.packageName, u)
         }
     }
@@ -107,7 +107,7 @@ internal object NotifTracker {
     /** The user opened the app from the launcher: it counts as read. */
     fun clear(ctx: Context, pkg: String, user: Int) {
         apps.remove(key(pkg, user))
-        if ((BadgeStore.get(ctx, pkg, user) ?: 0) != 0) BadgeStore.set(ctx, pkg, user, 0)
+        if ((BadgeStore.getTracked(ctx, pkg, user) ?: 0) != 0) BadgeStore.setTracked(ctx, pkg, user, 0)
     }
 
     /** BubbleTextView.performClick: [view] is the tapped icon. */
