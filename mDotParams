@@ -1,4 +1,3 @@
   ! Nothing staged.
 
-  Stage everything (git add -A)? [Y/n] 
-  $ git add -A
+  Stage everything (git add -A)? [Y/n] [?25h
