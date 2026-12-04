@@ -608,20 +608,40 @@ object GlassEngine {
         val pkg = (item.call("getTargetComponent") as? android.content.ComponentName)?.packageName ?: return@run stock
         val user = (item.field("user") as? android.os.UserHandle)?.hashCode() ?: return@run stock
         val ctx = provider.field("mContext") as? Context ?: return@run stock
-        val reported = com.thunder.glass.badge.BadgeStore.get(ctx, pkg, user) ?: return@run stock
-        if (reported <= 0) return@run stock
+        val loader = item.javaClass.classLoader
+        // count kept by the badge store: the app's own count, or the sticky count from NotifTracker
+        val count = com.thunder.glass.badge.BadgeStore.get(ctx, pkg, user) ?: 0
+        if (count <= 0) return@run stock
         val key = "$pkg|$user"
         val cached = dotCache[key]
-        if (cached != null && cached.first == reported) return@run cached.second
-        val loader = item.javaClass.classLoader
+        if (cached != null && cached.first == count) return@run cached.second
         val dot = Class.forName("com.android.launcher3.dot.DotInfo", true, loader).getDeclaredConstructor().newInstance()
         val keyCls = Class.forName("com.android.launcher3.notification.NotificationKeyData", true, loader)
         val data = keyCls.getDeclaredConstructor(String::class.java, String::class.java, Int::class.javaPrimitiveType, Array<String>::class.java)
-            .newInstance("thunder_badge:$pkg", null, reported, arrayOf<String>())
+            .newInstance("thunder_badge:$pkg", null, count, arrayOf<String>())
         dot.javaClass.getDeclaredMethod("addOrUpdateNotificationKey", keyCls).invoke(dot, data)
-        dotCache[key] = reported to dot
+        dotCache[key] = count to dot
         dot
     }
+
+    /** NotificationListener.onNotificationPosted (first line). */
+    @JvmStatic
+    fun onNotifPosted(ctx: Context, sbn: android.service.notification.StatusBarNotification) =
+        Guard.run(TAG, Unit) { com.thunder.glass.badge.NotifTracker.onPosted(ctx, sbn) }
+
+    /** NotificationListener.onNotificationRemoved(sbn, rankingMap, reason). */
+    @JvmStatic
+    fun onNotifRemoved(ctx: Context, sbn: android.service.notification.StatusBarNotification, reason: Int) =
+        Guard.run(TAG, Unit) { com.thunder.glass.badge.NotifTracker.onRemoved(ctx, sbn, reason) }
+
+    /** NotificationListener.onListenerConnected (last line). */
+    @JvmStatic
+    fun onNotifConnected(service: android.service.notification.NotificationListenerService) =
+        Guard.run(TAG, Unit) { com.thunder.glass.badge.NotifTracker.onConnected(service) }
+
+    /** BubbleTextView.performClick (first line): opening the app clears its sticky badge. */
+    @JvmStatic
+    fun onIconClick(view: View) = Guard.run(TAG, Unit) { com.thunder.glass.badge.NotifTracker.onIconClick(view) }
 
     /**
      * NotificationKeyData.fromNotification: how many items one notification counts for.
