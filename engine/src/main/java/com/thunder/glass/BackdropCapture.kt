@@ -158,7 +158,8 @@ object BackdropCapture {
             displayId = client.displayId
         }
 
-        // a closing app's layer must never end up behind the glass
+        // an animating app's layer must never end up behind the glass
+        val exclusionGeneration = AppAnimationExclusion.generation
         AppAnimationExclusion.collect(exclude)
 
         val cap = maxFps
@@ -196,6 +197,9 @@ object BackdropCapture {
                 return@capture
             }
             inFlight.set(false)
+            // an app animation started while this capture was running: it still contains that app, drop it;
+            // the fresh capture requested by AppAnimationExclusion.add replaces it
+            if (exclusionGeneration != AppAnimationExclusion.generation) return@capture
             if (exclusive) {
                 val screenRect = if (fullDisplay) {
                     Rect(0, 0, (bitmap.width / captureScale).roundToInt(), (bitmap.height / captureScale).roundToInt())

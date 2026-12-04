@@ -663,11 +663,15 @@ object GlassEngine {
 
     // ------------------------------------------------------------------ app close animation (keep it out of the glass)
 
-    /** Legacy remote animation start (after): pass the `RemoteAnimationTarget[]` of the apps. Closing ones get excluded. */
+    /** Remote animation start (after): pass the `RemoteAnimationTarget[]` of the apps. All of them get excluded. */
     @JvmStatic
     fun onAppAnimationTargets(apps: Array<*>?) = Guard.run(TAG, Unit) { AppAnimationExclusion.onRemoteTargets(apps) }
 
-    /** Shell transition start (after): pass `TransitionInfo.getChanges()`. Close / to-back changes get excluded. */
+    /** One `RemoteAnimationTarget` (e.g. end of its Parcel constructor / RemoteAnimationTargets constructor). */
+    @JvmStatic
+    fun onAppAnimationTarget(target: Any?) = Guard.run(TAG, Unit) { AppAnimationExclusion.onRemoteTarget(target) }
+
+    /** Shell transition start (after): pass `TransitionInfo.getChanges()`. All changes get excluded. */
     @JvmStatic
     fun onTransitionChanges(changes: Collection<*>?) = Guard.run(TAG, Unit) { AppAnimationExclusion.onTransitionChanges(changes) }
 
