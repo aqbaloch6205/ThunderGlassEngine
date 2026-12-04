@@ -661,6 +661,20 @@ object GlassEngine {
         ScreenCaptureBridge.rootLayer = provider?.let { p -> { id: Int -> p.apply(id) } }
     }
 
+    // ------------------------------------------------------------------ app close animation (keep it out of the glass)
+
+    /** Legacy remote animation start (after): pass the `RemoteAnimationTarget[]` of the apps. Closing ones get excluded. */
+    @JvmStatic
+    fun onAppAnimationTargets(apps: Array<*>?) = Guard.run(TAG, Unit) { AppAnimationExclusion.onRemoteTargets(apps) }
+
+    /** Shell transition start (after): pass `TransitionInfo.getChanges()`. Close / to-back changes get excluded. */
+    @JvmStatic
+    fun onTransitionChanges(changes: Collection<*>?) = Guard.run(TAG, Unit) { AppAnimationExclusion.onTransitionChanges(changes) }
+
+    /** The same animation finished or was cancelled (finishCallback / onAnimationCancelled). */
+    @JvmStatic
+    fun onAppAnimationFinished() = AppAnimationExclusion.clear()
+
     // ------------------------------------------------------------------ ripples
 
     /** KeyguardTransitionRepositoryImpl.emitTransition: step.from / step.to / step.transitionState as strings. */

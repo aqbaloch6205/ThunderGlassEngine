@@ -158,6 +158,9 @@ object BackdropCapture {
             displayId = client.displayId
         }
 
+        // a closing app's layer must never end up behind the glass
+        AppAnimationExclusion.collect(exclude)
+
         val cap = maxFps
         if (cap > 0) refreshRate = if (refreshRate > 0f) minOf(refreshRate, cap.toFloat()) else cap.toFloat()
         if (refreshRate > 0f) {

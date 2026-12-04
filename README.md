@@ -48,6 +48,9 @@ Example: `settings put system thunder_glass_tile_tint 40`. Default for `enabled`
 | `Folder.dispatchDraw` (open folder panel) | `if (drawFolderPanel(this, canvas)) skip BlurBackgroundHelper + mBackground` |
 | long-press popup of a folder (`FolderSystemShortcuts`) | `PopupData` "Customize folder" -> `FolderStylePickerSheet.Companion.show` -> `showFolderEditor` |
 | `FolderIcon.getFolderStyle` (style 0 -> default) | `defaultFolderStyle()`; setting `folder_square` (0/1, default 1) |
+| app open/close remote animation start (`RemoteAnimationRunner.onAnimationStart`, apps array) (after) | `onAppAnimationTargets(apps)` (closing apps are kept out of the glass backdrop) |
+| shell transition start (`TransitionInfo`) (after) | `onTransitionChanges(info.getChanges())` (same, for shell transitions) |
+| that animation's finish / cancel (`finishCallback`, `onAnimationCancelled`) | `onAppAnimationFinished()` (auto-expires after 2 s if never called; switch `exclude_app_close`) |
 | `AuthRippleView.onDraw`, `LightRevealScrim.onDraw` | `if (mutesStockRipple()) return` |
 | `WiredChargingRippleController.startRipple` | `if (onWiredChargingRipple(this)) return` |
 | `WirelessChargingLayout.onLayout` (after) | `onWirelessChargingLayout(this)` |

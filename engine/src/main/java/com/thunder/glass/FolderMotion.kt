@@ -40,19 +40,24 @@ object FolderMotion {
 
     // long enough for the slower icon stagger below to finish before the animator ends (end = snap to rest)
     private const val OPEN_MS = 900L
-    private const val CLOSE_MS = 620L
+    private const val CLOSE_MS = 680L
 
     // box spring: z = damping ratio, w = angular frequency
     private const val OPEN_Z = 0.66f
     private const val OPEN_W = 22f
-    private const val CLOSE_Z = 0.85f
-    private const val CLOSE_W = 17f
+    // close: softer + a touch slower than before, no bounce, so the folder settles back into its icon like a drop
+    private const val CLOSE_Z = 0.92f
+    private const val CLOSE_W = 14.5f
 
     // per icon spring
     private const val ITEM_OPEN_Z = 0.7f
     private const val ITEM_OPEN_W = 19f
     private const val ITEM_CLOSE_Z = 1f
-    private const val ITEM_CLOSE_W = 18f
+    private const val ITEM_CLOSE_W = 21f
+
+    // close: icons stay fully opaque all the way home (the folder glass itself cross-fades into the closed icon);
+    // they only melt away in the last stretch. Fading them earlier made a dip where neither was visible.
+    private const val CLOSE_FADE_END = 0.12f
 
     // icon flight polish: a gentle curved path (all icons swirl the same way), a little spin that settles to 0,
     // and a soft fade instead of a hard pop
@@ -66,11 +71,17 @@ object FolderMotion {
         return t * t * (3f - 2f * t)
     }
 
+    /** smootherstep 0..1 (zero velocity AND acceleration at both ends): softest possible cross fade */
+    private fun sss(x: Float): Float {
+        val t = x.coerceIn(0f, 1f)
+        return t * t * t * (t * (6f * t - 15f) + 10f)
+    }
+
     // stagger: slow enough that the user can watch the apps being staged one after another
     private const val ORDER_STAGGER_S = 0.05f
     private const val RIPPLE_BASE_S = 0.04f
     private const val RIPPLE_SPAN_S = 0.26f
-    private const val CLOSE_RIPPLE_SPAN_S = 0.12f
+    private const val CLOSE_RIPPLE_SPAN_S = 0.10f
 
     // background (deck) scale / dim: its own soft critically damped spring. It used to ride the stiff box spring,
     // which hit full speed on the very first frame and stopped within ~6 frames = visible jerk at the top.
@@ -402,15 +413,15 @@ object FolderMotion {
             if (open) {
                 folder.alpha = (p / 0.2f).coerceIn(0f, 1f)
                 icon?.alpha = 1f - ((p - 0.05f) / 0.3f).coerceIn(0f, 1f)
-                val c = ((p - 0.3f) / 0.4f).coerceIn(0f, 1f)
+                val c = ss((p - 0.3f) / 0.4f)
                 content?.alpha = c
                 footer?.alpha = c
             } else {
-                val x = ((0.30f - pc) / 0.26f).coerceIn(0f, 1f)
-                val sm = x * x * (3f - 2f * x)
+                val x = ((0.34f - pc) / 0.30f).coerceIn(0f, 1f)
+                val sm = sss(x)
                 folder.alpha = 1f - sm
                 icon?.alpha = sm
-                val c = ((p - 0.55f) / 0.3f).coerceIn(0f, 1f)
+                val c = ss((p - 0.55f) / 0.3f)
                 content?.alpha = c
                 footer?.alpha = c
             }
@@ -429,7 +440,7 @@ object FolderMotion {
                 v.translationX = dx[i] * (1f - q) - dy[i] * arc
                 v.translationY = dy[i] * (1f - q) + dx[i] * arc
                 v.rotation = SPIN_DEG * (1f - q).coerceIn(-0.3f, 1f)
-                v.alpha = ss(q / FADE_END)
+                v.alpha = if (open) ss(q / FADE_END) else ss(q / CLOSE_FADE_END)
             }
             st.depth.step(if (open) 1f else 0f, DEPTH_Z, if (open) DEPTH_OPEN_W else DEPTH_CLOSE_W, dt)
             applyDepth(st, st.depth.x.coerceIn(0f, 1f))
