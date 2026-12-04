@@ -70,27 +70,22 @@ internal object AppBadges {
         return enabled
     }
 
-    // ------------------------------------------------------------------ app icons (View.draw)
+    // ------------------------------------------------------------------ every app icon (BubbleTextView dot drawing)
 
-    /** First line of View.draw: switch the stock dot off for this draw. */
-    fun begin(view: View) {
-        if (!isBubble.get(view.javaClass)) return
-        if (!enabled(view)) return
-        val f = view.javaClass.findField("mForceHideDot") ?: return
-        if (f.type == Boolean::class.javaPrimitiveType) f.setBoolean(view, true)
-    }
-
-    /** Last line of View.draw: the number badge. */
-    fun end(view: View, canvas: Canvas) {
-        if (!isBubble.get(view.javaClass)) return
-        if (!enabled(view)) return
-        // only take over when the stock dot could really be switched off
-        if (view.javaClass.findField("mForceHideDot") == null) return
-        val info = view.field("mDotInfo") ?: return
-        val count = countOf(info)
+    /**
+     * Call as the first line of BubbleTextView's dot drawing (drawDotIfNecessary): home, dock, open folder, app drawer.
+     * Returns true = handled (badge drawn, or nothing to draw): the caller returns without the stock dot.
+     * Returns false = leave the stock dot alone (switch off, or the launcher's fields are not what we expect).
+     */
+    fun drawApp(view: View, canvas: Canvas): Boolean {
+        if (!enabled(view)) return false
+        if (view.javaClass.findField("mDotInfo") == null) return false
+        if (view.field("mForceHideDot") == true) return true
+        val info = view.field("mDotInfo")
         var scale = (view.field("mDotScale") as? Float) ?: 1f
-        if (scale <= 0f) return
+        if (info == null || scale <= 0f) return true
         scale = scale.coerceAtMost(1f)
+        val count = countOf(info)
 
         tmp.setEmpty()
         view.call("getIconBounds", tmp)
@@ -99,11 +94,12 @@ internal object AppBadges {
             val left = (view.width - size) / 2
             tmp.set(left, view.paddingTop, left + size, view.paddingTop + size)
         }
-        if (tmp.isEmpty) return
+        if (tmp.isEmpty) return false
         val size = min(tmp.width(), tmp.height()).toFloat()
         val r = max(size * 0.17f, view.resources.displayMetrics.density * 7f)
         // inside the icon corner, so the view's own bounds never clip it
         draw(canvas, tmp.right - r * 1.05f, tmp.top + r * 1.05f, r, count, scale, 1f)
+        return true
     }
 
     // ------------------------------------------------------------------ closed folder (FolderIcon.drawDot)

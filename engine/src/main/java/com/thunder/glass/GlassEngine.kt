@@ -16,6 +16,8 @@ import android.view.SurfaceControl
 import android.view.View
 import android.view.WindowManager
 import com.thunder.glass.internal.GlassLog
+import com.thunder.glass.internal.call
+import com.thunder.glass.internal.field
 import com.thunder.glass.internal.Guard
 import com.thunder.glass.internal.HostApplication
 import java.util.WeakHashMap
@@ -590,21 +592,66 @@ object GlassEngine {
     @JvmStatic
     fun defaultFolderStyle(): Int = if (ModulePrefs.boolean("folder_square", true)) 1 else 0
 
+    // ------------------------------------------------------------------ launcher dots: app-reported counts + message counts
+
+    private val dotCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Any>>()
+
+    /**
+     * PopupDataProvider.getDotInfoForItem (wrapper around the stock lookup): [stock] is the stock DotInfo or null.
+     * When the app reported its own unread count (OEM badge API) that count wins; otherwise the stock dot is kept.
+     * Returns a DotInfo (or null = no dot).
+     */
+    @JvmStatic
+    fun badgeDot(provider: Any, item: Any, stock: Any?): Any? = Guard.run(TAG, stock) {
+        com.thunder.glass.badge.BadgeStore.attach(provider)
+        if (item.field("itemType") != 0) return@run stock
+        val pkg = (item.call("getTargetComponent") as? android.content.ComponentName)?.packageName ?: return@run stock
+        val user = (item.field("user") as? android.os.UserHandle)?.hashCode() ?: return@run stock
+        val ctx = provider.field("mContext") as? Context ?: return@run stock
+        val reported = com.thunder.glass.badge.BadgeStore.get(ctx, pkg, user) ?: return@run stock
+        if (reported <= 0) return@run stock
+        val key = "$pkg|$user"
+        val cached = dotCache[key]
+        if (cached != null && cached.first == reported) return@run cached.second
+        val loader = item.javaClass.classLoader
+        val dot = Class.forName("com.android.launcher3.dot.DotInfo", true, loader).getDeclaredConstructor().newInstance()
+        val keyCls = Class.forName("com.android.launcher3.notification.NotificationKeyData", true, loader)
+        val data = keyCls.getDeclaredConstructor(String::class.java, String::class.java, Int::class.javaPrimitiveType, Array<String>::class.java)
+            .newInstance("thunder_badge:$pkg", null, reported, arrayOf<String>())
+        dot.javaClass.getDeclaredMethod("addOrUpdateNotificationKey", keyCls).invoke(dot, data)
+        dotCache[key] = reported to dot
+        dot
+    }
+
+    /**
+     * NotificationKeyData.fromNotification: how many items one notification counts for.
+     * Notification.number if the app set it, else the number of messages in a messaging notification, else 1.
+     */
+    @JvmStatic
+    fun notificationCount(n: android.app.Notification): Int = Guard.run(TAG, n.number) {
+        if (n.number > 0) return@run n.number
+        val msgs = n.extras?.getParcelableArray("android.messages")
+        if (msgs != null && msgs.size > 1) msgs.size else 1
+    }
+
     // ------------------------------------------------------------------ View.draw underlay (patch View.draw)
 
     /** First line of View.draw(Canvas). Returns a token (may be null) for [endViewDraw]. */
     @JvmStatic
-    fun beginViewDraw(view: View, canvas: Canvas): Any? {
-        Guard.run(TAG, Unit) { AppBadges.begin(view) }
-        return ViewGlassUnderlay.beginDraw(view, canvas)
-    }
+    fun beginViewDraw(view: View, canvas: Canvas): Any? = ViewGlassUnderlay.beginDraw(view, canvas)
 
     /** Last line of View.draw(Canvas), in a finally. */
     @JvmStatic
     fun endViewDraw(view: View, canvas: Canvas, token: Any?) {
         ViewGlassUnderlay.endDraw(view, canvas, token)
-        Guard.run(TAG, Unit) { AppBadges.end(view, canvas) }
     }
+
+    /**
+     * BubbleTextView.drawDotIfNecessary (first line): number badge on every app icon (home, dock, open folder, app drawer).
+     * Returns true = handled: return without the stock dot.
+     */
+    @JvmStatic
+    fun drawAppBadge(view: View, canvas: Canvas): Boolean = Guard.run(TAG, false) { AppBadges.drawApp(view, canvas) }
 
     /**
      * FolderIcon.drawDot (first line): number badges per app on the closed folder's mini icons.

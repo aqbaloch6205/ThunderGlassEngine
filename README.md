@@ -78,5 +78,5 @@ compile fixes: send the log.
 - Closed folder swipe: cube turn. Open folder dots: tap a dot to jump to that page, active pill slides with the finger.
 
 ## Notification numbers (switch `thunder_badge_numbers`, default 1)
-- Every BubbleTextView (home, dock, open folder): stock dot switched off in `beginViewDraw`, red number badge drawn in `endViewDraw` (needs the View.draw hook).
+- Every BubbleTextView (home, dock, open folder, drawer): `BubbleTextView.drawDotIfNecessary` first line -> `if (drawAppBadge(this, canvas)) return` (smali hook, needs BubbleTextView.smali).
 - Closed folder: `FolderIcon.drawDot` first line -> `if (drawFolderBadges(this, canvas)) return`. Each shown app gets its own badge on its mini icon; apps not on the shown preview page add up to one small badge on the folder corner.
