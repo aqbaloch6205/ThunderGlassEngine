@@ -294,6 +294,12 @@ object GlassEngine {
         Guard.run(TAG, Unit) { FolderPreviewPager.end(view, canvas) }
     }
 
+    /** Folder.animateOpen: turns on the 3D page flip of the open folder's pages. */
+    @JvmStatic
+    fun folderAttach(folder: View) {
+        Guard.run(TAG, Unit) { FolderPageFx.attach(folder) }
+    }
+
     /** Folder.animateOpen: the open-folder page that holds the first app of the preview page now shown. */
     @JvmStatic
     fun folderOpenPage(view: View): Int = Guard.run(TAG, 0) { FolderPreviewPager.openPage(view) }
@@ -373,11 +379,10 @@ object GlassEngine {
                     if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
                     val n = f.name.lowercase()
                     if (f.type == Int::class.javaPrimitiveType) {
-                        val col = when {
-                            n.contains("inactive") -> dim
-                            n.contains("color") || n.contains("active") || n.contains("tint") -> white
-                            else -> continue
-                        }
+                        // only real colour fields: the old "active" match also hit mActivePage / mActiveMarkerScroll
+                        // and wrote a colour into the page index, which broke the dots
+                        if (!(n.contains("color") || n.contains("tint"))) continue
+                        val col = if (n.contains("inactive")) dim else white
                         f.isAccessible = true
                         f.setInt(v, col)
                     } else if (!dots && f.type == android.graphics.Paint::class.java) {

@@ -6,17 +6,15 @@ import android.animation.ValueAnimator
 import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Shader
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
 import com.thunder.glass.internal.call
 import com.thunder.glass.internal.field
@@ -40,14 +38,15 @@ internal object FolderPreviewPager {
     private const val HAND_OVER_AT_ENDS = true
 
     private const val OUT_MS = 150L
-    private const val IN_MS = 300L
+    private const val IN_MS = 420L
     /** Flip angle (degrees) when the preview is fully turned away. */
     private const val MAX_ANGLE = 78f
     /** Preview scale while fully turned away. */
     private const val MIN_SCALE = 0.90f
 
     private val OUT_EASE = PathInterpolator(0.45f, 0f, 0.9f, 0.6f)
-    private val IN_EASE = PathInterpolator(0.12f, 0.8f, 0.2f, 1f)
+    // the new page turns in and overshoots a little (slightly past flat, a touch bigger) before it settles: spring feel
+    private val IN_EASE = OvershootInterpolator(1.5f)
 
     private class State {
         var downX = 0f
@@ -58,21 +57,11 @@ internal object FolderPreviewPager {
         var dir = 1f
         var inPhase = false
         var anim: ValueAnimator? = null
-        /** Glass shine sweep progress 0..1 (0 = not shown). */
-        var shine = 0f
-        var shineAnim: ValueAnimator? = null
         /** Page dots opacity 0..1. */
         var dots = 0f
         var dotsAnim: ValueAnimator? = null
     }
 
-    private val shinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = LinearGradient(
-            0f, 0f, 100f, 0f,
-            intArrayOf(Color.TRANSPARENT, Color.argb(95, 255, 255, 255), Color.TRANSPARENT),
-            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
-        )
-    }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val clip = Path()
     private val rect = RectF()
@@ -199,7 +188,6 @@ internal object FolderPreviewPager {
                 s.inPhase = true
                 icon.call("updatePreviewItems", false)
                 icon.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                startShine(icon, s)
                 val inAnim = ValueAnimator.ofFloat(1f, 0f).apply {
                     duration = IN_MS
                     interpolator = IN_EASE
@@ -289,26 +277,6 @@ internal object FolderPreviewPager {
         return s.active
     }
 
-    private fun startShine(icon: View, s: State) {
-        s.shineAnim?.cancel()
-        val a = ValueAnimator.ofFloat(0.001f, 1f).apply {
-            duration = 650L
-            interpolator = DecelerateInterpolator(1.4f)
-            addUpdateListener {
-                s.shine = it.animatedValue as Float
-                icon.invalidate()
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    s.shine = 0f
-                    icon.invalidate()
-                }
-            })
-        }
-        s.shineAnim = a
-        a.start()
-    }
-
     /** Page dots fade in fast, stay about a second, fade out. */
     private fun showDots(icon: View, s: State) {
         val wasVisible = s.dots > 0.5f
@@ -350,37 +318,16 @@ internal object FolderPreviewPager {
         )
     }
 
-    /** Call at the end of PreviewItemManager.draw (after the canvas is restored): glass shine sweep + page dots. */
+    /** Call at the end of PreviewItemManager.draw (after the canvas is restored): page dots. */
     fun end(icon: View, canvas: Canvas) {
         val s = states[icon] ?: return
-        if (s.shine <= 0f && s.dots <= 0f) return
+        if (s.dots <= 0f) return
         val g = shape(icon)
         val x = g[0]
         val y = g[1]
         val w = g[2]
         val h = g[3]
         val density = icon.resources.displayMetrics.density
-
-        if (s.shine > 0f) {
-            val band = w * 0.5f
-            val travel = w + band
-            val p = s.shine
-            // sweeps the way the finger moved: next page = right to left
-            val left = if (s.dir > 0f) x + w - p * travel else x - band + p * travel
-            val fade = if (p < 0.8f) 1f else (1f - p) / 0.2f
-            canvas.save()
-            rect.set(x, y, x + w, y + h)
-            clip.reset()
-            val r = minOf(w, h) * 0.27f
-            clip.addRoundRect(rect, r, r, Path.Direction.CW)
-            canvas.clipPath(clip)
-            canvas.rotate(18f, x + w / 2f, y + h / 2f)
-            canvas.translate(left, y - h * 0.3f)
-            canvas.scale(band / 100f, h * 1.6f / 100f)
-            shinePaint.alpha = (255f * fade).toInt().coerceIn(0, 255)
-            canvas.drawRect(0f, 0f, 100f, 100f, shinePaint)
-            canvas.restore()
-        }
 
         if (s.dots > 0f) {
             val count = pageCount(icon)
@@ -412,7 +359,7 @@ internal object FolderPreviewPager {
      */
     @Suppress("DEPRECATION")
     fun begin(icon: View, canvas: Canvas, dim: Float) {
-        if (dim <= 0f) return
+        if (dim == 0f) return
         val st = states[icon]
         val dir = st?.dir ?: 1f
         val inPhase = st?.inPhase ?: false
@@ -422,10 +369,10 @@ internal object FolderPreviewPager {
         val offY = bg.field("basePreviewOffsetY") as? Int ?: 0
         val cx = offX + (size + FolderSpan.extraX(icon)) / 2f
         val cy = offY + (size + FolderSpan.extraY(icon)) / 2f
-        val d = dim.coerceIn(0f, 1f)
+        val d = dim.coerceIn(-0.25f, 1f)
         // out: turns away towards the swipe; in: comes from the opposite side
         val angle = (if (inPhase) dir else -dir) * MAX_ANGLE * d
-        canvas.saveLayerAlpha(0f, 0f, icon.width.toFloat(), icon.height.toFloat(), ((1f - d * d) * 255f).toInt())
+        if (d > 0f) canvas.saveLayerAlpha(0f, 0f, icon.width.toFloat(), icon.height.toFloat(), ((1f - d * d) * 255f).toInt())
         camera.save()
         camera.setLocation(0f, 0f, -6f * icon.resources.displayMetrics.density)
         camera.rotateY(angle)
