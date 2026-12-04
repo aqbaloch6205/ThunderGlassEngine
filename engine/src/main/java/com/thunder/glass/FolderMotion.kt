@@ -49,10 +49,22 @@ object FolderMotion {
     private const val CLOSE_W = 17f
 
     // per icon spring
-    private const val ITEM_OPEN_Z = 0.62f
-    private const val ITEM_OPEN_W = 20f
-    private const val ITEM_CLOSE_Z = 0.9f
-    private const val ITEM_CLOSE_W = 20f
+    private const val ITEM_OPEN_Z = 0.7f
+    private const val ITEM_OPEN_W = 19f
+    private const val ITEM_CLOSE_Z = 1f
+    private const val ITEM_CLOSE_W = 18f
+
+    // icon flight polish: a gentle curved path (all icons swirl the same way), a little spin that settles to 0,
+    // and a soft fade instead of a hard pop
+    private const val ARC = 0.16f
+    private const val SPIN_DEG = 7f
+    private const val FADE_END = 0.45f
+
+    /** smoothstep 0..1 */
+    private fun ss(x: Float): Float {
+        val t = x.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
 
     // stagger: slow enough that the user can watch the apps being staged one after another
     private const val ORDER_STAGGER_S = 0.05f
@@ -278,7 +290,7 @@ object FolderMotion {
             content?.alpha = 1f
             footer?.alpha = 1f
             for (v in list) {
-                v.scaleX = 1f; v.scaleY = 1f; v.alpha = 1f; v.translationX = 0f; v.translationY = 0f
+                v.scaleX = 1f; v.scaleY = 1f; v.alpha = 1f; v.translationX = 0f; v.translationY = 0f; v.rotation = 0f
             }
         }
 
@@ -350,9 +362,9 @@ object FolderMotion {
                 delay[i] = if (!ripple) {
                     if (open) i * ORDER_STAGGER_S else (n - 1 - i) * ORDER_STAGGER_S * 0.5f
                 } else if (open) {
-                    RIPPLE_BASE_S + dn * RIPPLE_SPAN_S
+                    RIPPLE_BASE_S + (0.55f * dn + 0.45f * ss(dn)) * RIPPLE_SPAN_S
                 } else {
-                    (1f - dn) * CLOSE_RIPPLE_SPAN_S
+                    (0.55f * (1f - dn) + 0.45f * ss(1f - dn)) * CLOSE_RIPPLE_SPAN_S
                 }
             }
 
@@ -413,9 +425,11 @@ object FolderMotion {
                 val v = list[i]
                 val sv = sc[i] + (1f - sc[i]) * q
                 v.scaleX = sv; v.scaleY = sv
-                v.translationX = dx[i] * (1f - q)
-                v.translationY = dy[i] * (1f - q)
-                v.alpha = (q * 6f).coerceIn(0f, 1f)
+                val arc = ARC * 4f * q * (1f - q)
+                v.translationX = dx[i] * (1f - q) - dy[i] * arc
+                v.translationY = dy[i] * (1f - q) + dx[i] * arc
+                v.rotation = SPIN_DEG * (1f - q).coerceIn(-0.3f, 1f)
+                v.alpha = ss(q / FADE_END)
             }
             st.depth.step(if (open) 1f else 0f, DEPTH_Z, if (open) DEPTH_OPEN_W else DEPTH_CLOSE_W, dt)
             applyDepth(st, st.depth.x.coerceIn(0f, 1f))
