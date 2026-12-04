@@ -38,7 +38,7 @@ object FolderMotion {
     private const val OPEN_Z = 0.66f
     private const val OPEN_W = 22f
     private const val CLOSE_Z = 1.0f
-    private const val CLOSE_W = 30f
+    private const val CLOSE_W = 34f
     private const val ITEM_Z = 0.58f
     private const val ITEM_W = 26f
     private const val ITEM_STAGGER_S = 0.022f
@@ -95,7 +95,9 @@ object FolderMotion {
             for (v in list) {
                 v.scaleX = 1f; v.scaleY = 1f; v.alpha = 1f; v.translationY = 0f
             }
-            icon?.alpha = 1f
+            // open: the folder now covers its icon, which stays hidden (Folder.closeComplete restores it);
+            // close: the icon is back
+            if (!open) icon?.alpha = 1f
         }
 
         fun prepare(): Boolean {
@@ -112,10 +114,14 @@ object FolderMotion {
             val ih: Float
             if (icon != null && bounds != null && !bounds.isEmpty) {
                 icon.getLocationOnScreen(il)
-                ix = il[0] - pl[0] + bounds.left * icon.scaleX
+                // getPreviewBounds is the single-cell square; the glass shape of a Row / Column / Big / Tile folder
+                // is wider / taller (same rule as GlassEngine.drawFolderIcon): grows to both sides and downwards
+                val ex = GlassEngine.folderExtraX(icon).coerceAtLeast(0)
+                val ey = GlassEngine.folderExtraY(icon).coerceAtLeast(0)
+                ix = il[0] - pl[0] + (bounds.left - ex / 2f) * icon.scaleX
                 iy = il[1] - pl[1] + bounds.top * icon.scaleY
-                iw = bounds.width() * icon.scaleX
-                ih = bounds.height() * icon.scaleY
+                iw = (bounds.width() + ex) * icon.scaleX
+                ih = (bounds.height() + ey) * icon.scaleY
             } else {
                 iw = w * 0.3f; ih = h * 0.3f
                 ix = folder.left + (w - iw) / 2f
@@ -140,16 +146,22 @@ object FolderMotion {
 
             val pc = p.coerceIn(0f, 1f)
             if (open) {
-                folder.alpha = min(1f, timeS / 0.06f)
+                // folder and icon cross-fade over the first 90ms, so there is never an empty gap
+                val x = min(1f, timeS / 0.09f)
+                folder.alpha = x
+                icon?.alpha = 1f - x
                 val c = ((pc - 0.35f) / 0.5f).coerceIn(0f, 1f)
                 content?.alpha = c
                 footer?.alpha = ((pc - 0.5f) / 0.5f).coerceIn(0f, 1f)
             } else {
-                folder.alpha = if (pc < 0.2f) pc / 0.2f else 1f
-                val c = (1f - timeS / 0.11f).coerceIn(0f, 1f)
+                // the glass shrinks into the icon and cross-fades with it (smoothstep), instead of the icon popping in
+                val x = ((0.62f - pc) / 0.5f).coerceIn(0f, 1f)
+                val sm = x * x * (3f - 2f * x)
+                folder.alpha = 1f - sm
+                icon?.alpha = sm
+                val c = (1f - timeS / 0.09f).coerceIn(0f, 1f)
                 content?.alpha = c
                 footer?.alpha = c
-                icon?.alpha = ((0.7f - pc) / 0.6f).coerceIn(0f, 1f)
             }
 
             val n = list.size
