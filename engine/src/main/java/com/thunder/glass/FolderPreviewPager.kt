@@ -352,12 +352,13 @@ internal object FolderPreviewPager {
         val size = bg.field("previewSize") as? Int ?: icon.width
         val offX = bg.field("basePreviewOffsetX") as? Int ?: 0
         val offY = bg.field("basePreviewOffsetY") as? Int ?: 0
-        val fw = size + FolderSpan.extraX(icon)
+        val fw = (size + FolderSpan.extraX(icon)).toFloat()
+        val left = offX.toFloat()
         val cy = offY + (size + FolderSpan.extraY(icon)) / 2f
         val d = dim.coerceIn(-0.25f, 1f)
         // cube turn: the page leaves around the edge the next page comes from (and slides a little with the swipe),
         // the new page turns in around its opposite edge
-        val cx = if (inPhase) (if (dir > 0f) offX.toFloat() else offX + fw) else (if (dir > 0f) offX + fw else offX.toFloat())
+        val cx: Float = if (inPhase == (dir > 0f)) left else left + fw
         val slide = (if (inPhase) dir else -dir) * fw * CUBE_SLIDE * d
         // out: turns away towards the swipe; in: comes from the opposite side
         val angle = (if (inPhase) dir else -dir) * MAX_ANGLE * d
