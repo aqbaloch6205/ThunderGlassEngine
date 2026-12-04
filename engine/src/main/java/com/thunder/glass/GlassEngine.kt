@@ -288,6 +288,12 @@ object GlassEngine {
         Guard.run(TAG, Unit) { FolderPreviewPager.begin(view, canvas, dim) }
     }
 
+    /** PreviewItemManager.draw, after the canvas is restored: glass shine sweep and page dots. */
+    @JvmStatic
+    fun folderPreviewEnd(view: View, canvas: Canvas) {
+        Guard.run(TAG, Unit) { FolderPreviewPager.end(view, canvas) }
+    }
+
     /** Folder.animateOpen: the open-folder page that holds the first app of the preview page now shown. */
     @JvmStatic
     fun folderOpenPage(view: View): Int = Guard.run(TAG, 0) { FolderPreviewPager.openPage(view) }
