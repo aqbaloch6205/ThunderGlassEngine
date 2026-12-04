@@ -4,67 +4,199 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
 import android.animation.ValueAnimator
+import android.graphics.LightingColorFilter
+import android.graphics.Outline
+import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.provider.Settings
 import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.animation.LinearInterpolator
 import com.thunder.glass.internal.Guard
-import kotlin.math.cos
-import kotlin.math.exp
+import java.util.WeakHashMap
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * Thunder folder motion layer: replaces the stock FolderAnimationManager open/close animation.
  *
- * The open folder grows straight out of the folder icon's real (styled) bounds - no 1x1 intermediate - and
- * closes straight back into them. Everything is driven by analytic damped springs, so the motion is physical
- * (overshoot on open, critically damped on close) and an interrupted animation never snaps.
+ *  - the folder grows out of the folder icon's real glass shape and closes back into it: one uniform scale plus an
+ *    animated rounded clip (icon corner radius -> folder corner radius), so corners never stretch
+ *  - the app icons fly from their small preview spots in the closed folder to their grid cells (and back on close)
+ *  - icons are staggered as a ripple that starts next to the icon (close: far icons leave first)
+ *  - everything is a real damped spring integrated per frame; interrupting an open with a close (or the reverse)
+ *    carries position AND velocity over, so the motion never snaps
+ *  - the workspace behind scales to 96% and dims a little while a folder is open
  *
- *  open : folder box spring z=0.66 w=22 (about 5% overshoot), content fades in after the box is half grown,
- *         app icons pop in with a 22ms stagger (spring z=0.58 w=26)
- *  close: content fades out first (110ms), box spring z=1.0 w=30 back into the icon, icon fades in at the end
- *
- * Settings.System "thunder_folder_motion" = 0 turns the layer off (stock animation is used).
+ * Settings.System keys (all optional):
+ *   thunder_folder_motion  0 = layer off, stock animation (default 1)
+ *   thunder_folder_depth   0 = no background scale / dim (default 1)
+ *   thunder_folder_stagger 0 = reading order, 1 = ripple from the icon (default 1)
  */
 object FolderMotion {
     private const val TAG = "FolderMotion"
-    private const val KEY = "thunder_folder_motion"
+    private const val FRAME_TAG = "FolderMotionFrame"
 
-    private const val OPEN_MS = 560L
-    private const val CLOSE_MS = 340L
+    private const val OPEN_MS = 640L
+    private const val CLOSE_MS = 460L
+
+    // box spring: z = damping ratio, w = angular frequency
     private const val OPEN_Z = 0.66f
     private const val OPEN_W = 22f
-    private const val CLOSE_Z = 1.0f
-    private const val CLOSE_W = 34f
-    private const val ITEM_Z = 0.58f
-    private const val ITEM_W = 26f
-    private const val ITEM_STAGGER_S = 0.022f
-    private const val ITEM_MAX_STAGGER = 12
-    private const val ITEM_START_SCALE = 0.45f
+    private const val CLOSE_Z = 0.85f
+    private const val CLOSE_W = 17f
 
-    /** Position of a damped spring that moves 0 -> 1 after [t] seconds (may overshoot 1 when z < 1). */
-    @JvmStatic
-    fun spring(t: Float, z: Float, w: Float): Float {
-        if (t <= 0f) return 0f
-        val e = exp(-z * w * t)
-        return if (z < 1f) {
-            val wd = w * sqrt(1f - z * z)
-            1f - e * (cos(wd * t) + (z * w / wd) * sin(wd * t))
-        } else {
-            1f - e * (1f + w * t)
+    // per icon spring
+    private const val ITEM_OPEN_Z = 0.62f
+    private const val ITEM_OPEN_W = 24f
+    private const val ITEM_CLOSE_Z = 0.9f
+    private const val ITEM_CLOSE_W = 24f
+
+    private const val ORDER_STAGGER_S = 0.022f
+    private const val RIPPLE_BASE_S = 0.015f
+    private const val RIPPLE_SPAN_S = 0.11f
+    private const val CLOSE_RIPPLE_SPAN_S = 0.05f
+
+    private const val OPEN_RADIUS_DP = 26f
+    private const val CLOSED_RADIUS_RATIO = 0.33f
+    private const val DEPTH_SCALE = 0.04f
+    private const val DEPTH_DIM = 0.12f
+    private const val INTERRUPT_WINDOW_NS = 300_000_000L
+
+    private class Sp(var x: Float, var v: Float) {
+        fun step(goal: Float, z: Float, w: Float, dt: Float) {
+            val k = w * w
+            val c = 2f * z * w
+            var rem = dt
+            while (rem > 0f) {
+                val h = min(rem, 0.004f)
+                v += (-k * (x - goal) - c * v) * h
+                x += v * h
+                rem -= h
+            }
+        }
+    }
+
+    private class Dep(val view: View, val layer: Int, val sx: Float, val sy: Float)
+
+    private class Clip(var h: Float, var r: Float)
+
+    private class State {
+        val box = Sp(0f, 0f)
+        val items = ArrayList<Sp>()
+        var endNs = 0L
+        var gen = 0
+        var haveOrig = false
+        var origProvider: ViewOutlineProvider? = null
+        var origClip = false
+        var deps: List<Dep>? = null
+        val dimPaint = Paint()
+        var listener = false
+    }
+
+    private val states = WeakHashMap<View, State>()
+
+    private fun fld(o: Any?, name: String): Any? {
+        var c: Class<*>? = o?.javaClass
+        while (c != null) {
+            try {
+                val f = c.getDeclaredField(name)
+                f.isAccessible = true
+                return f.get(o)
+            } catch (_: NoSuchFieldException) {
+                c = c.superclass
+            } catch (_: Throwable) {
+                return null
+            }
+        }
+        return null
+    }
+
+    /** Preview spots of the closed folder's icons (icon coordinates), index-aligned with [items]. */
+    private fun previewRects(icon: View, items: List<View>): Array<RectF?> {
+        val out = arrayOfNulls<RectF>(items.size)
+        try {
+            val mgr = fld(icon, "mPreviewItemManager") ?: return out
+            val list = fld(mgr, "mFirstPageParams") as? List<*> ?: return out
+            val m = mgr.javaClass.methods.firstOrNull { it.name == "getBoundsForParams" && it.parameterTypes.size == 2 }
+                ?: return out
+            for (pm in list) {
+                if (pm == null) continue
+                val item = fld(pm, "item") ?: continue
+                val idx = items.indexOfFirst { it.tag === item }
+                if (idx < 0) continue
+                val r = Rect()
+                val ok = try {
+                    m.invoke(mgr, pm, r) as? Boolean
+                } catch (_: Throwable) {
+                    null
+                }
+                if (ok == true && !r.isEmpty) out[idx] = RectF(r)
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    /** Layout-space centre of [v] inside [root] (ignores transforms, follows pager scroll). */
+    private fun localCenter(v: View, root: View): FloatArray {
+        var x = v.width / 2f
+        var y = v.height / 2f
+        var cur: View = v
+        while (cur !== root) {
+            val p = cur.parent as? View ?: break
+            x += cur.left - p.scrollX
+            y += cur.top - p.scrollY
+            cur = p
+        }
+        return floatArrayOf(x, y)
+    }
+
+    private fun restoreDeps(st: State) {
+        val d = st.deps ?: return
+        for (e in d) {
+            try {
+                e.view.scaleX = e.sx
+                e.view.scaleY = e.sy
+                e.view.setLayerType(e.layer, null)
+            } catch (_: Throwable) {
+            }
+        }
+        st.deps = null
+    }
+
+    private fun collectDeps(folder: View, st: State) {
+        val parent = folder.parent as? ViewGroup ?: return
+        val list = ArrayList<Dep>()
+        for (i in 0 until parent.childCount) {
+            val c = parent.getChildAt(i)
+            if (c === folder || c.visibility != View.VISIBLE) continue
+            val n = c.javaClass.name
+            if (n.contains("Floating") || n.contains("Folder") || n.contains("Drag") || n.contains("Scrim") ||
+                n.contains("Popup") || n.contains("Arrow")
+            ) continue
+            list.add(Dep(c, c.layerType, c.scaleX, c.scaleY))
+            c.setLayerType(View.LAYER_TYPE_HARDWARE, st.dimPaint)
+        }
+        st.deps = list
+    }
+
+    private fun applyDepth(st: State, pc: Float) {
+        val d = st.deps ?: return
+        val mul = (255f * (1f - DEPTH_DIM * pc)).toInt().coerceIn(0, 255)
+        st.dimPaint.colorFilter = LightingColorFilter((0xFF shl 24) or (mul shl 16) or (mul shl 8) or mul, 0)
+        val f = 1f - DEPTH_SCALE * pc
+        for (e in d) {
+            e.view.scaleX = e.sx * f
+            e.view.scaleY = e.sy * f
+            e.view.setLayerPaint(st.dimPaint)
         }
     }
 
     /**
-     * @param folder   the Folder view (already added to the drag layer and positioned by centerAboutIcon)
-     * @param icon     the FolderIcon the folder belongs to (may be null)
-     * @param bounds   FolderIcon.getPreviewBounds() - the styled folder background rect in the icon's coordinates
-     * @param items    Folder.getIconsInReadingOrder() - app icons inside the open folder
-     * @param content  the folder pager (fades with the content)
-     * @param footer   folder name + page dots row
      * @return the animator set, or null when the layer is switched off (caller falls back to the stock animation)
      */
     @JvmStatic
@@ -72,32 +204,76 @@ object FolderMotion {
         folder: View, icon: View?, bounds: Rect?, items: List<View>?,
         content: View?, footer: View?, open: Boolean
     ): AnimatorSet? = Guard.run(TAG, null as AnimatorSet?) {
-        if (Settings.System.getInt(folder.context.contentResolver, KEY, 1) == 0) return@run null
+        val cr = folder.context.contentResolver
+        if (Settings.System.getInt(cr, "thunder_folder_motion", 1) == 0) return@run null
+        val depthOn = Settings.System.getInt(cr, "thunder_folder_depth", 1) != 0
+        val ripple = Settings.System.getInt(cr, "thunder_folder_stagger", 1) != 0
         val density = folder.resources.displayMetrics.density
         val list = items ?: emptyList()
+        val n = list.size
         val total = if (open) OPEN_MS else CLOSE_MS
 
+        val st = states.getOrPut(folder) { State() }
+        val now0 = System.nanoTime()
+        val interrupted = st.endNs != 0L && now0 - st.endNs < INTERRUPT_WINDOW_NS
+        st.gen++
+        val myGen = st.gen
+        if (!interrupted) {
+            st.box.x = if (open) 0f else 1f
+            st.box.v = 0f
+            st.items.clear()
+            if (open) restoreDeps(st)
+        }
+        if (st.items.size != n) {
+            st.items.clear()
+            for (i in 0 until n) st.items.add(Sp(if (open) 0f else 1f, 0f))
+        }
+        st.endNs = 0L
+        if (!st.haveOrig) {
+            st.origProvider = folder.outlineProvider
+            st.origClip = folder.clipToOutline
+            st.haveOrig = true
+        }
+        if (!st.listener) {
+            st.listener = true
+            folder.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {}
+                override fun onViewDetachedFromWindow(v: View) {
+                    restoreDeps(st)
+                }
+            })
+        }
+
+        val clip = Clip(0f, 0f)
         val anim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = total
             interpolator = LinearInterpolator()
         }
 
         var ready = false
-        var sx0 = 1f; var sy0 = 1f; var tx0 = 0f; var ty0 = 0f
+        var s0 = 1f; var tx0 = 0f; var ty0 = 0f
+        var iconW = 0f; var iconH = 0f
+        var closedR = 0f
+        val openR = OPEN_RADIUS_DP * density
+        // per icon: start offset (folder-local px), start scale, delays
+        val dx = FloatArray(n); val dy = FloatArray(n); val sc = FloatArray(n)
+        val delay = FloatArray(n)
 
-        fun resetAll() {
+        fun restoreView() {
             folder.scaleX = 1f; folder.scaleY = 1f
             folder.translationX = 0f; folder.translationY = 0f
             folder.alpha = 1f
             folder.resetPivot()
+            if (st.haveOrig) {
+                folder.outlineProvider = st.origProvider
+                folder.clipToOutline = st.origClip
+                st.haveOrig = false
+            }
             content?.alpha = 1f
             footer?.alpha = 1f
             for (v in list) {
-                v.scaleX = 1f; v.scaleY = 1f; v.alpha = 1f; v.translationY = 0f
+                v.scaleX = 1f; v.scaleY = 1f; v.alpha = 1f; v.translationX = 0f; v.translationY = 0f
             }
-            // open: the folder now covers its icon, which stays hidden (Folder.closeComplete restores it);
-            // close: the icon is back
-            if (!open) icon?.alpha = 1f
         }
 
         fun prepare(): Boolean {
@@ -108,110 +284,194 @@ object FolderMotion {
             val pl = IntArray(2)
             parent?.getLocationOnScreen(pl)
             val il = IntArray(2)
-            val ix: Float
-            val iy: Float
-            val iw: Float
-            val ih: Float
+            val ix: Float; val iy: Float; val iw: Float; val ih: Float
             if (icon != null && bounds != null && !bounds.isEmpty) {
                 icon.getLocationOnScreen(il)
-                // getPreviewBounds is the single-cell square; the glass shape of a Row / Column / Big / Tile folder
-                // is wider / taller (same rule as GlassEngine.drawFolderIcon): grows to both sides and downwards
+                // getPreviewBounds is the single-cell square; Row / Column / Big / Tile shapes are wider / taller
+                // (same rule as GlassEngine.drawFolderIcon): they grow to both sides and downwards
                 val ex = GlassEngine.folderExtraX(icon).coerceAtLeast(0)
                 val ey = GlassEngine.folderExtraY(icon).coerceAtLeast(0)
                 ix = il[0] - pl[0] + (bounds.left - ex / 2f) * icon.scaleX
                 iy = il[1] - pl[1] + bounds.top * icon.scaleY
                 iw = (bounds.width() + ex) * icon.scaleX
                 ih = (bounds.height() + ey) * icon.scaleY
+                closedR = min(bounds.width() * icon.scaleX * CLOSED_RADIUS_RATIO, min(iw, ih) / 2f)
             } else {
                 iw = w * 0.3f; ih = h * 0.3f
                 ix = folder.left + (w - iw) / 2f
                 iy = folder.top + (h - ih) / 2f
+                closedR = min(iw, ih) * 0.3f
             }
+            iconW = iw; iconH = ih
             folder.pivotX = 0f
             folder.pivotY = 0f
-            sx0 = (iw / w).coerceIn(0.05f, 1f)
-            sy0 = (ih / h).coerceIn(0.05f, 1f)
+            s0 = (iw / w).coerceIn(0.05f, 1f)
             tx0 = ix - folder.left
             ty0 = iy - folder.top
+
+            // icons: fly from their preview spots
+            val rects = if (icon != null) previewRects(icon, list) else arrayOfNulls<RectF>(n)
+            val isc = if (icon != null) icon.scaleX else 1f
+            val cxIcon = ix + iw / 2f
+            val cyIcon = iy + ih / 2f
+            var maxD = 1f
+            val dist = FloatArray(n)
+            for (i in 0 until n) {
+                val v = list[i]
+                val c = localCenter(v, folder)
+                val fx = folder.left + c[0]
+                val fy = folder.top + c[1]
+                dist[i] = hypot(fx - cxIcon, fy - cyIcon)
+                if (dist[i] > maxD) maxD = dist[i]
+                val glyph = ((fld(v, "mIconSize") as? Int)?.toFloat() ?: (v.width * 0.7f)).coerceAtLeast(1f)
+                val r = rects[i]
+                if (r != null) {
+                    val px = il[0] - pl[0] + (r.centerX()) * isc
+                    val py = il[1] - pl[1] + (r.centerY()) * isc
+                    dx[i] = (px - ix) / s0 - c[0]
+                    dy[i] = (py - iy) / s0 - c[1]
+                    sc[i] = (r.width() * isc / (s0 * glyph)).coerceIn(0.15f, 1.3f)
+                } else {
+                    dx[i] = (iw / 2f) / s0 - c[0]
+                    dy[i] = (ih / 2f) / s0 - c[1]
+                    sc[i] = 0.3f
+                }
+            }
+            for (i in 0 until n) {
+                val dn = dist[i] / maxD
+                delay[i] = if (!ripple) {
+                    if (open) i * ORDER_STAGGER_S else (n - 1 - i) * ORDER_STAGGER_S * 0.5f
+                } else if (open) {
+                    RIPPLE_BASE_S + dn * RIPPLE_SPAN_S
+                } else {
+                    (1f - dn) * CLOSE_RIPPLE_SPAN_S
+                }
+            }
+
+            folder.outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, max(1f, clip.h).toInt(), max(0f, clip.r))
+                }
+            }
+            folder.clipToOutline = true
+            if (depthOn && st.deps == null && open) collectDeps(folder, st)
             return true
         }
 
-        fun apply(timeS: Float) {
-            // box progress: p = 1 fully open, 0 = sitting in the icon (may exceed 1 on open = overshoot)
-            val p = if (open) spring(timeS, OPEN_Z, OPEN_W) else 1f - spring(timeS, CLOSE_Z, CLOSE_W)
-            folder.scaleX = sx0 + (1f - sx0) * p
-            folder.scaleY = sy0 + (1f - sy0) * p
+        fun apply(timeS: Float, dt: Float) {
+            val boxZ = if (open) OPEN_Z else CLOSE_Z
+            val boxW = if (open) OPEN_W else CLOSE_W
+            st.box.step(if (open) 1f else 0f, boxZ, boxW, dt)
+            val p = st.box.x
+            val pc = p.coerceIn(0f, 1f)
+            val w = folder.width.toFloat()
+            val h = folder.height.toFloat()
+
+            // uniform scale + moving corner clip: corners never stretch
+            val s = s0 + (1f - s0) * p
+            folder.scaleX = s; folder.scaleY = s
             folder.translationX = tx0 * (1f - p)
             folder.translationY = ty0 * (1f - p)
+            val apparentH = iconH + (h - iconH) * p
+            clip.h = (apparentH / s).coerceIn(1f, h)
+            val appR = closedR + (openR - closedR) * pc
+            clip.r = min(appR / s, min(w, clip.h) / 2f)
+            folder.invalidateOutline()
 
-            val pc = p.coerceIn(0f, 1f)
+            // glass <-> icon cross fade, all driven by the box position (interrupt-safe)
             if (open) {
-                // folder and icon cross-fade over the first 90ms, so there is never an empty gap
-                val x = min(1f, timeS / 0.09f)
-                folder.alpha = x
-                icon?.alpha = 1f - x
-                val c = ((pc - 0.35f) / 0.5f).coerceIn(0f, 1f)
+                folder.alpha = (p / 0.2f).coerceIn(0f, 1f)
+                icon?.alpha = 1f - ((p - 0.05f) / 0.3f).coerceIn(0f, 1f)
+                val c = ((p - 0.3f) / 0.4f).coerceIn(0f, 1f)
                 content?.alpha = c
-                footer?.alpha = ((pc - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                footer?.alpha = c
             } else {
-                // the glass shrinks into the icon and cross-fades with it (smoothstep), instead of the icon popping in
-                val x = ((0.62f - pc) / 0.5f).coerceIn(0f, 1f)
+                val x = ((0.30f - pc) / 0.26f).coerceIn(0f, 1f)
                 val sm = x * x * (3f - 2f * x)
                 folder.alpha = 1f - sm
                 icon?.alpha = sm
-                val c = (1f - timeS / 0.09f).coerceIn(0f, 1f)
+                val c = ((p - 0.55f) / 0.3f).coerceIn(0f, 1f)
                 content?.alpha = c
                 footer?.alpha = c
             }
 
-            val n = list.size
+            val iz = if (open) ITEM_OPEN_Z else ITEM_CLOSE_Z
+            val iw2 = if (open) ITEM_OPEN_W else ITEM_CLOSE_W
             for (i in 0 until n) {
+                val sp = st.items[i]
+                if (timeS >= delay[i]) sp.step(if (open) 1f else 0f, iz, iw2, dt)
+                val q = sp.x
                 val v = list[i]
-                if (open) {
-                    val ti = timeS - min(i, ITEM_MAX_STAGGER) * ITEM_STAGGER_S - 0.06f
-                    val q = spring(ti, ITEM_Z, ITEM_W)
-                    val s = ITEM_START_SCALE + (1f - ITEM_START_SCALE) * q
-                    v.scaleX = s; v.scaleY = s
-                    v.alpha = (q * 1.4f).coerceIn(0f, 1f)
-                    v.translationY = (1f - q) * 14f * density
-                } else {
-                    val q = (timeS / 0.14f).coerceIn(0f, 1f)
-                    val s = 1f - 0.35f * q
-                    v.scaleX = s; v.scaleY = s
-                    v.alpha = 1f - q
-                    v.translationY = 0f
-                }
+                val sv = sc[i] + (1f - sc[i]) * q
+                v.scaleX = sv; v.scaleY = sv
+                v.translationX = dx[i] * (1f - q)
+                v.translationY = dy[i] * (1f - q)
+                v.alpha = (q * 6f).coerceIn(0f, 1f)
             }
+            applyDepth(st, pc)
         }
 
-        if (!open) {
-            // close starts from a fully laid out folder
-            ready = prepare()
-        } else {
-            folder.alpha = 0f
-            content?.alpha = 0f
-            footer?.alpha = 0f
-            for (v in list) { v.alpha = 0f; v.scaleX = ITEM_START_SCALE; v.scaleY = ITEM_START_SCALE }
-        }
-
-        var startNs = 0L
-        anim.addUpdateListener {
-            if (!ready) {
+        if (!interrupted) {
+            if (!open) {
                 ready = prepare()
-                if (!ready) return@addUpdateListener
-                startNs = System.nanoTime()
+            } else {
+                folder.alpha = 0f
+                content?.alpha = 0f
+                footer?.alpha = 0f
+                for (v in list) { v.alpha = 0f; v.scaleX = 0.3f; v.scaleY = 0.3f }
             }
-            if (startNs == 0L) startNs = System.nanoTime()
-            val t = (System.nanoTime() - startNs) / 1_000_000_000f
-            apply(max(0f, t))
+        } else {
+            ready = prepare()
+        }
+
+        var lastNs = 0L
+        var startNs = 0L
+        var cancelled = false
+        anim.addUpdateListener {
+            Guard.run(FRAME_TAG, Unit) {
+                if (!ready) {
+                    ready = prepare()
+                    if (!ready) return@run
+                }
+                val now = System.nanoTime()
+                if (startNs == 0L) { startNs = now; lastNs = now - 16_000_000L }
+                val dt = ((now - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNs = now
+                apply((now - startNs) / 1_000_000_000f, dt)
+            }
         }
         anim.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
-                resetAll()
+                if (cancelled || st.gen != myGen) return
+                st.endNs = 0L
+                if (ready) {
+                    // snap the springs to rest
+                    st.box.x = if (open) 1f else 0f; st.box.v = 0f
+                    for (sp in st.items) { sp.x = if (open) 1f else 0f; sp.v = 0f }
+                }
+                restoreView()
+                if (open) {
+                    // folder now covers its icon; Folder.closeComplete brings the icon back
+                    icon?.alpha = 0f
+                    if (ready) applyDepth(st, 1f)
+                } else {
+                    icon?.alpha = 1f
+                    restoreDeps(st)
+                }
             }
 
             override fun onAnimationCancel(animation: Animator) {
-                resetAll()
+                cancelled = true
+                st.endNs = System.nanoTime()
+                // a new animation (the opposite direction) normally starts right away and takes over;
+                // if none does, put everything back
+                folder.postDelayed({
+                    if (st.gen == myGen) {
+                        restoreView()
+                        if (!open) icon?.alpha = 1f
+                        st.endNs = 0L
+                    }
+                }, 120L)
             }
         })
 
