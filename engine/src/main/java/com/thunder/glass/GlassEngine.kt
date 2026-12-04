@@ -288,15 +288,23 @@ object GlassEngine {
         Guard.run(TAG, Unit) { FolderPreviewPager.begin(view, canvas, dim) }
     }
 
-    /** PreviewItemManager.onFolderClose: show the page the folder was closed on. */
+    /** Folder.animateOpen: the open-folder page that holds the first app of the preview page now shown. */
+    @JvmStatic
+    fun folderOpenPage(view: View): Int = Guard.run(TAG, 0) { FolderPreviewPager.openPage(view) }
+
+    /** PreviewItemManager.onFolderClose: show the page the folder was closed on (argument = open-folder page). */
     @JvmStatic
     fun folderPreviewGoto(view: View, page: Int) {
-        Guard.run(TAG, Unit) { FolderPreviewPager.goTo(view, page, true) }
+        Guard.run(TAG, Unit) { FolderPreviewPager.onFolderClosed(view, page) }
     }
 
     /** Keeps the shown page inside 0 until page count (apps may have been removed). */
     @JvmStatic
     fun folderClampPage(view: View, page: Int): Int = Guard.run(TAG, 0) { FolderPreviewPager.clampPage(view, page) }
+
+    /** Index of the first app on preview page [page] (FolderIcon.getPreviewItemsOnPage). Page 0 = 0. */
+    @JvmStatic
+    fun folderPreviewPageStart(view: View, page: Int): Int = Guard.run(TAG, 0) { FolderPreviewPager.startOf(view, page) }
 
     /** Index of the first app on the page the closed folder shows (0 for page 1). */
     @JvmStatic
@@ -312,15 +320,17 @@ object GlassEngine {
     /** How many apps the closed folder draws: slots, or (slots - 1) normal icons + 4 small ones when there are more apps. */
     @JvmStatic
     fun folderMaxPreview(mode: Int, count: Int): Int {
-        val slots = when (mode) {
-            FolderPrefs.MODE_COLUMN -> 3
-            // Row: 4 full icons side by side from 4 apps (no half-empty mini slot); 5+ apps -> 3 icons + 2x2 small ones
-            FolderPrefs.MODE_ROW -> if (count >= 4) 4 else 3
-            FolderPrefs.MODE_BIG -> 4
-            FolderPrefs.MODE_TILE -> 9 // Tile (2x2 cells): 3x3 icon slots, 8 icons + 4 small ones when there are more than 9 apps
-            else -> 9
-        }
+        val slots = previewSlots(mode, count)
         return if (count > slots) slots - 1 + 4 else slots
+    }
+
+    /** Icon slots of a closed folder (Tile 3x3 = 9, Big 2x2 = 4, Row 3 or 4, Column 3). */
+    @JvmStatic
+    fun previewSlots(mode: Int, count: Int): Int = when (mode) {
+        FolderPrefs.MODE_COLUMN -> 3
+        FolderPrefs.MODE_ROW -> if (count >= 4) 4 else 3
+        FolderPrefs.MODE_BIG -> 4
+        else -> 9
     }
 
     /**
@@ -378,12 +388,7 @@ object GlassEngine {
     /** Number of preview icons of a closed folder that open their app directly; the rest (small icons) open the folder. */
     @JvmStatic
     fun folderDirectCount(mode: Int, count: Int): Int {
-        val slots = when (mode) {
-            FolderPrefs.MODE_COLUMN -> 3
-            FolderPrefs.MODE_ROW -> if (count >= 4) 4 else 3
-            FolderPrefs.MODE_BIG -> 4
-            else -> 9
-        }
+        val slots = previewSlots(mode, count)
         return if (count > slots) slots - 1 else count
     }
 
@@ -399,12 +404,7 @@ object GlassEngine {
         avail: Float, extraX: Float, extraY: Float, icon: Float,
         x: Float, y: Float
     ): Int = Guard.run(TAG, -1) {
-        val slots = when (mode) {
-            FolderPrefs.MODE_COLUMN -> 3
-            FolderPrefs.MODE_ROW -> if (numItems >= 4) 4 else 3
-            FolderPrefs.MODE_BIG -> 4
-            else -> 9
-        }
+        val slots = previewSlots(mode, numItems)
         val direct = if (numItems > slots) slots - 1 else minOf(numItems, slots)
         val out = FloatArray(3)
         for (i in 0 until minOf(direct, shown)) {

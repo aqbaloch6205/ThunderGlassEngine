@@ -24,8 +24,6 @@ import kotlin.math.abs
  */
 internal object FolderPreviewPager {
 
-    /** Last page -> first page (and back) instead of stopping at the end. */
-    private const val WRAP = true
     private const val OUT_MS = 110L
     private const val IN_MS = 170L
     /** Preview scale while fully faded out. */
@@ -46,13 +44,46 @@ internal object FolderPreviewPager {
 
     private fun manager(icon: View): Any? = icon.field("mPreviewItemManager")
 
-    private fun perPage(icon: View): Int = icon.field("mPreviewVerifier").call("getMaxItemsPerPage") as? Int ?: 0
+    /** Apps per page of the OPEN folder (grid size), not of the closed preview. */
+    private fun openPerPage(icon: View): Int = icon.field("mPreviewVerifier").call("getMaxItemsPerPage") as? Int ?: 0
 
-    fun pageCount(icon: View): Int {
-        val contents = icon.field("mInfo").call("getContents") as? List<*> ?: return 1
-        val per = perPage(icon)
-        if (per <= 0) return 1
-        return maxOf(1, (contents.size + per - 1) / per)
+    private fun itemCount(icon: View): Int = (icon.field("mInfo").call("getContents") as? List<*>)?.size ?: 0
+
+    private fun mode(icon: View): Int {
+        val id = icon.field("mInfo").field("id") as? Int ?: return FolderPrefs.MODE_TILE
+        return FolderPrefs.homeMode(id.toLong())
+    }
+
+    /**
+     * First app index of every preview page. Page 1 is the normal look (slots - 1 icons + 4 small ones when there are more
+     * apps than slots); the next page starts with the first app page 1 did not show, and so on. The last page shows what is left.
+     */
+    private fun starts(icon: View): IntArray {
+        val size = itemCount(icon)
+        val mode = mode(icon)
+        val out = ArrayList<Int>()
+        var start = 0
+        while (start < size || out.isEmpty()) {
+            out += start
+            val rem = size - start
+            val slots = GlassEngine.previewSlots(mode, rem)
+            start += if (rem > slots) slots - 1 + 4 else maxOf(rem, 1)
+        }
+        return out.toIntArray()
+    }
+
+    fun pageCount(icon: View): Int = starts(icon).size
+
+    /** Start index of preview page [page]; a page that does not exist gives an empty list. */
+    fun startOf(icon: View, page: Int): Int {
+        val st = starts(icon)
+        return if (page in st.indices) st[page] else itemCount(icon)
+    }
+
+    /** Open-folder page that contains the first app of the shown preview page. */
+    fun openPage(icon: View): Int {
+        val per = openPerPage(icon)
+        return if (per <= 0) 0 else pageStart(icon) / per
     }
 
     private fun getPage(mgr: Any?): Int = mgr?.javaClass?.findField("mPage")?.getInt(mgr) ?: 0
@@ -70,9 +101,19 @@ internal object FolderPreviewPager {
     fun clampPage(icon: View, page: Int): Int = page.coerceIn(0, pageCount(icon) - 1)
 
     /** Index of the first app of the page the closed folder is showing. */
-    fun pageStart(icon: View): Int = getPage(manager(icon)) * perPage(icon)
+    fun pageStart(icon: View): Int = startOf(icon, getPage(manager(icon)))
 
     private fun folderOpen(icon: View): Boolean = icon.field("mFolder").call("isOpen") == true
+
+    /** Folder closed on open-folder page [closedOnPage]: keep the shown preview page if it already covers it, else jump. */
+    fun onFolderClosed(icon: View, closedOnPage: Int) {
+        val per = openPerPage(icon)
+        if (per <= 0) return
+        if (closedOnPage == openPage(icon)) return
+        val idx = closedOnPage * per
+        val st = starts(icon)
+        goTo(icon, st.indexOfLast { it <= idx }.coerceAtLeast(0), true)
+    }
 
     /** Shows [page] in the closed folder. Used by the swipe and when the folder closes on another page. */
     fun goTo(icon: View, page: Int, animate: Boolean) {
@@ -129,12 +170,16 @@ internal object FolderPreviewPager {
     /** Call from FolderIcon.onTouchEvent. Returns true when the swipe consumed the event. */
     fun onTouch(icon: View, ev: MotionEvent): Boolean {
         val s = state(icon)
+        val slop = ViewConfiguration.get(icon.context).scaledTouchSlop
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 s.downX = ev.x
                 s.downY = ev.y
                 s.active = false
-                s.tracking = pageCount(icon) > 1 && !folderOpen(icon)
+                val outside = icon.call("shouldIgnoreTouchDown", ev.x, ev.y) == true
+                s.tracking = !outside && !folderOpen(icon)
+                // touching the folder never flips the home screen page; a vertical drag hands the touch back (below)
+                if (s.tracking) icon.parent?.requestDisallowInterceptTouchEvent(true)
                 return false
             }
             MotionEvent.ACTION_MOVE -> {
@@ -142,11 +187,15 @@ internal object FolderPreviewPager {
                 if (!s.active) {
                     val dx = ev.x - s.downX
                     val dy = ev.y - s.downY
-                    val slop = ViewConfiguration.get(icon.context).scaledTouchSlop
-                    if (abs(dx) <= slop || abs(dx) <= abs(dy) * 1.3f) return false
+                    if (abs(dy) > slop && abs(dy) > abs(dx)) {
+                        // vertical swipe (app drawer, notifications...): give it back to the launcher
+                        icon.parent?.requestDisallowInterceptTouchEvent(false)
+                        s.tracking = false
+                        return false
+                    }
+                    // half the slop, so we win against the workspace pager
+                    if (abs(dx) <= slop * 0.5f || abs(dx) <= abs(dy) * 1.3f) return false
                     s.active = true
-                    // keep the workspace from taking the swipe and flipping the home page
-                    icon.parent?.requestDisallowInterceptTouchEvent(true)
                     icon.cancelLongPress()
                     icon.isPressed = false
                     val cancel = MotionEvent.obtain(ev)
@@ -162,12 +211,11 @@ internal object FolderPreviewPager {
                 s.tracking = false
                 if (!wasActive) return false
                 val dx = ev.x - s.downX
-                val slop = ViewConfiguration.get(icon.context).scaledTouchSlop
-                if (abs(dx) > slop * 2) {
-                    val count = pageCount(icon)
+                val count = pageCount(icon)
+                if (count > 1 && abs(dx) > slop) {
                     val from = if (s.pending >= 0) s.pending else getPage(manager(icon))
-                    var next = from + if (dx < 0) 1 else -1
-                    if (WRAP) next = (next + count) % count
+                    // endless: after the last page comes the first, before the first comes the last
+                    val next = ((from + if (dx < 0) 1 else -1) % count + count) % count
                     goTo(icon, next, true)
                 }
                 return true
