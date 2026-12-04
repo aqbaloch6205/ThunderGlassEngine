@@ -346,54 +346,12 @@ object GlassEngine {
     }
 
     /**
-     * Open folder footer: arrows and page dots white (active dot solid, inactive dot 50%).
-     * Call with mLeftArrow, mRightArrow, mPageIndicator (any may be null); safe to call repeatedly.
-     * Arrows: image tint + colour filter, and any Paint / colour int field of a self-drawing arrow view.
+     * Open folder footer: the stock arrows and page dots are hidden and the closed-folder pill dots are drawn instead
+     * (see FolderOpenDots). Call with mLeftArrow, mRightArrow, mPageIndicator (any may be null); safe to call repeatedly.
      */
     @JvmStatic
     fun styleFolderIndicators(left: View?, right: View?, dots: View?) {
-        Guard.run(TAG, Unit) {
-            val white = Color.WHITE
-            val dim = Color.argb(128, 255, 255, 255)
-            for (a in arrayOf(left, right)) {
-                if (a == null) continue
-                (a as? android.widget.ImageView)?.let {
-                    it.imageTintList = android.content.res.ColorStateList.valueOf(white)
-                    it.setColorFilter(white, android.graphics.PorterDuff.Mode.SRC_IN)
-                }
-                recolorFields(a, white, dim, false)
-                a.invalidate()
-            }
-            if (dots != null) {
-                recolorFields(dots, white, dim, true)
-                dots.invalidate()
-            }
-        }
-    }
-
-    private fun recolorFields(v: View, white: Int, dim: Int, dots: Boolean) {
-        var c: Class<*>? = v.javaClass
-        while (c != null && c != View::class.java) {
-            for (f in c.declaredFields) {
-                try {
-                    if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
-                    val n = f.name.lowercase()
-                    if (f.type == Int::class.javaPrimitiveType) {
-                        // only real colour fields: the old "active" match also hit mActivePage / mActiveMarkerScroll
-                        // and wrote a colour into the page index, which broke the dots
-                        if (!(n.contains("color") || n.contains("tint"))) continue
-                        val col = if (n.contains("inactive")) dim else white
-                        f.isAccessible = true
-                        f.setInt(v, col)
-                    } else if (!dots && f.type == android.graphics.Paint::class.java) {
-                        f.isAccessible = true
-                        (f.get(v) as? android.graphics.Paint)?.let { it.color = white; it.colorFilter = null }
-                    }
-                } catch (_: Throwable) {
-                }
-            }
-            c = c.superclass
-        }
+        Guard.run(TAG, Unit) { FolderOpenDots.apply(left, right, dots) }
     }
 
     /** Number of preview icons of a closed folder that open their app directly; the rest (small icons) open the folder. */

@@ -24,7 +24,7 @@ import kotlin.math.abs
 
 /**
  * Closed home-screen folder: swipe left / right on the folder to flip through its pages without opening it.
- * Page change look = 3D flip (old page turns away, new page turns in, haptic tick). No slide.
+ * Page change look = 3D cube turn (old page turns away around the shared edge and slides a little, new page turns in, haptic tick).
  *
  * State lives in two fields added to PreviewItemManager by the smali patch: `mPage` (Int) and `mPageDim` (Float,
  * 0 = normal, 1 = fully turned away). Everything else is reflection on the launcher's own classes.
@@ -40,9 +40,11 @@ internal object FolderPreviewPager {
     private const val OUT_MS = 150L
     private const val IN_MS = 420L
     /** Flip angle (degrees) when the preview is fully turned away. */
-    private const val MAX_ANGLE = 78f
+    private const val MAX_ANGLE = 70f
     /** Preview scale while fully turned away. */
-    private const val MIN_SCALE = 0.90f
+    private const val MIN_SCALE = 0.96f
+    /** Sideways travel of the turning page, x folder width. */
+    private const val CUBE_SLIDE = 0.30f
 
     private val OUT_EASE = PathInterpolator(0.45f, 0f, 0.9f, 0.6f)
     // the new page turns in and overshoots a little (slightly past flat, a touch bigger) before it settles: spring feel
@@ -329,27 +331,10 @@ internal object FolderPreviewPager {
         val h = g[3]
         val density = icon.resources.displayMetrics.density
 
-        if (s.dots > 0f) {
-            val count = pageCount(icon)
-            if (count > 1) {
-                val shown = minOf(count, 7)
-                val page = getPage(manager(icon)).coerceIn(0, count - 1)
-                val active = if (count <= 7) page else Math.round(page * (shown - 1).toFloat() / (count - 1))
-                val d = 4.4f * density
-                val activeW = 10f * density
-                val gap = 4f * density
-                val total = (shown - 1) * (d + gap) + activeW
-                var cx = x + w / 2f - total / 2f
-                val cy = y + h - 8f * density
-                for (i in 0 until shown) {
-                    val isActive = i == active
-                    val iw = if (isActive) activeW else d
-                    dotPaint.alpha = ((if (isActive) 235 else 100) * s.dots).toInt().coerceIn(0, 255)
-                    rect.set(cx, cy - d / 2f, cx + iw, cy + d / 2f)
-                    canvas.drawRoundRect(rect, d / 2f, d / 2f, dotPaint)
-                    cx += iw + gap
-                }
-            }
+        val count = pageCount(icon)
+        if (count > 1) {
+            val page = getPage(manager(icon)).coerceIn(0, count - 1)
+            FolderOpenDots.drawPills(canvas, dotPaint, x + w / 2f, y + h - 8f * density, count, page.toFloat(), density, s.dots)
         }
     }
 
@@ -367,9 +352,13 @@ internal object FolderPreviewPager {
         val size = bg.field("previewSize") as? Int ?: icon.width
         val offX = bg.field("basePreviewOffsetX") as? Int ?: 0
         val offY = bg.field("basePreviewOffsetY") as? Int ?: 0
-        val cx = offX + (size + FolderSpan.extraX(icon)) / 2f
+        val fw = size + FolderSpan.extraX(icon)
         val cy = offY + (size + FolderSpan.extraY(icon)) / 2f
         val d = dim.coerceIn(-0.25f, 1f)
+        // cube turn: the page leaves around the edge the next page comes from (and slides a little with the swipe),
+        // the new page turns in around its opposite edge
+        val cx = if (inPhase) (if (dir > 0f) offX.toFloat() else offX + fw) else (if (dir > 0f) offX + fw else offX.toFloat())
+        val slide = (if (inPhase) dir else -dir) * fw * CUBE_SLIDE * d
         // out: turns away towards the swipe; in: comes from the opposite side
         val angle = (if (inPhase) dir else -dir) * MAX_ANGLE * d
         if (d > 0f) canvas.saveLayerAlpha(0f, 0f, icon.width.toFloat(), icon.height.toFloat(), ((1f - d * d) * 255f).toInt())
@@ -381,7 +370,7 @@ internal object FolderPreviewPager {
         matrix.preTranslate(-cx, -cy)
         val sc = 1f - (1f - MIN_SCALE) * d
         matrix.postScale(sc, sc)
-        matrix.postTranslate(cx, cy)
+        matrix.postTranslate(cx + slide, cy)
         canvas.concat(matrix)
     }
 }

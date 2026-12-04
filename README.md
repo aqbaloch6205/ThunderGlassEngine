@@ -71,3 +71,8 @@ The Compose modifier plumbing for QS tiles, sliders, switches, volume panel, not
 ## Status
 Ported and statically reviewed, **not compiled yet** (no Android SDK where it was written). First CI run may need small
 compile fixes: send the log.
+
+## Folder page look (settings, Settings.System)
+- `thunder_folder_page_style`: open folder page transition, 0 plain slide, 1 cube (default), 2 flip (old look)
+- `thunder_folder_dots_autohide`: 1 (default) page dots fade out after ~1.2 s and wake on swipe, 0 always visible
+- Closed folder swipe: cube turn. Open folder dots: tap a dot to jump to that page, active pill slides with the finger.
