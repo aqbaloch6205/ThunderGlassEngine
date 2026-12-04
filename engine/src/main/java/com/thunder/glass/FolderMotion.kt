@@ -40,8 +40,9 @@ object FolderMotion {
     private const val TAG = "FolderMotion"
     private const val FRAME_TAG = "FolderMotionFrame"
 
-    private const val OPEN_MS = 640L
-    private const val CLOSE_MS = 460L
+    // long enough for the slower icon stagger below to finish before the animator ends (end = snap to rest)
+    private const val OPEN_MS = 900L
+    private const val CLOSE_MS = 620L
 
     // box spring: z = damping ratio, w = angular frequency
     private const val OPEN_Z = 0.66f
@@ -51,14 +52,21 @@ object FolderMotion {
 
     // per icon spring
     private const val ITEM_OPEN_Z = 0.62f
-    private const val ITEM_OPEN_W = 24f
+    private const val ITEM_OPEN_W = 20f
     private const val ITEM_CLOSE_Z = 0.9f
-    private const val ITEM_CLOSE_W = 24f
+    private const val ITEM_CLOSE_W = 20f
 
-    private const val ORDER_STAGGER_S = 0.022f
-    private const val RIPPLE_BASE_S = 0.015f
-    private const val RIPPLE_SPAN_S = 0.11f
-    private const val CLOSE_RIPPLE_SPAN_S = 0.05f
+    // stagger: slow enough that the user can watch the apps being staged one after another
+    private const val ORDER_STAGGER_S = 0.05f
+    private const val RIPPLE_BASE_S = 0.04f
+    private const val RIPPLE_SPAN_S = 0.26f
+    private const val CLOSE_RIPPLE_SPAN_S = 0.12f
+
+    // background (deck) scale / dim: its own soft critically damped spring. It used to ride the stiff box spring,
+    // which hit full speed on the very first frame and stopped within ~6 frames = visible jerk at the top.
+    private const val DEPTH_Z = 1f
+    private const val DEPTH_OPEN_W = 11f
+    private const val DEPTH_CLOSE_W = 12f
 
     private const val OPEN_RADIUS_DP = 26f
     private const val CLOSED_RADIUS_RATIO = 0.33f
@@ -86,6 +94,7 @@ object FolderMotion {
 
     private class State {
         val box = Sp(0f, 0f)
+        val depth = Sp(0f, 0f)
         val items = ArrayList<Sp>()
         var endNs = 0L
         var gen = 0
@@ -221,6 +230,8 @@ object FolderMotion {
         if (!interrupted) {
             st.box.x = if (open) 0f else 1f
             st.box.v = 0f
+            st.depth.x = if (open) 0f else 1f
+            st.depth.v = 0f
             st.items.clear()
             if (open) restoreDeps(st)
         }
@@ -258,6 +269,9 @@ object FolderMotion {
         // per icon: start offset (folder-local px), start scale, delays
         val dx = FloatArray(n); val dy = FloatArray(n); val sc = FloatArray(n)
         val delay = FloatArray(n)
+        // icons that sit on another page of the folder (or outside its visible area): never animated, otherwise they
+        // fly across the screen towards their off-page cell
+        val skip = BooleanArray(n)
 
         fun restoreView() {
             folder.scaleX = 1f; folder.scaleY = 1f
@@ -319,6 +333,8 @@ object FolderMotion {
             for (i in 0 until n) {
                 val v = list[i]
                 val c = localCenter(v, folder)
+                skip[i] = c[0] < 0f || c[0] > w.toFloat() || c[1] < 0f || c[1] > h.toFloat()
+                if (skip[i]) continue
                 val fx = folder.left + c[0]
                 val fy = folder.top + c[1]
                 dist[i] = hypot(fx - cxIcon, fy - cyIcon)
@@ -398,6 +414,7 @@ object FolderMotion {
             val iz = if (open) ITEM_OPEN_Z else ITEM_CLOSE_Z
             val iw2 = if (open) ITEM_OPEN_W else ITEM_CLOSE_W
             for (i in 0 until n) {
+                if (skip[i]) continue
                 val sp = st.items[i]
                 if (timeS >= delay[i]) sp.step(if (open) 1f else 0f, iz, iw2, dt)
                 val q = sp.x
@@ -408,7 +425,8 @@ object FolderMotion {
                 v.translationY = dy[i] * (1f - q)
                 v.alpha = (q * 6f).coerceIn(0f, 1f)
             }
-            applyDepth(st, pc)
+            st.depth.step(if (open) 1f else 0f, DEPTH_Z, if (open) DEPTH_OPEN_W else DEPTH_CLOSE_W, dt)
+            applyDepth(st, st.depth.x.coerceIn(0f, 1f))
         }
 
         if (!interrupted) {
@@ -447,6 +465,7 @@ object FolderMotion {
                 if (ready) {
                     // snap the springs to rest
                     st.box.x = if (open) 1f else 0f; st.box.v = 0f
+                    st.depth.x = if (open) 1f else 0f; st.depth.v = 0f
                     for (sp in st.items) { sp.x = if (open) 1f else 0f; sp.v = 0f }
                 }
                 restoreView()
