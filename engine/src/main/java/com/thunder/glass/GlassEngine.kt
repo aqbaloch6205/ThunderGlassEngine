@@ -552,6 +552,55 @@ object GlassEngine {
         drawFolderGlass(view, canvas, 0f, 0f, view.width.toFloat(), view.height.toFloat(), radius, null)
     }
 
+    private val flatFill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val flatRim = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val flatBox = android.graphics.RectF()
+
+    private fun drawFlatShape(
+        view: View, canvas: Canvas, left: Float, top: Float, width: Float, height: Float,
+        radius: Float, night: Boolean, veil: Int
+    ) {
+        val density = view.resources.displayMetrics.density
+        flatBox.set(left, top, left + width, top + height)
+        flatFill.style = android.graphics.Paint.Style.FILL
+        flatFill.color = if (night) Color.argb(maxOf(veil, 110), 40, 42, 52) else Color.argb(maxOf(veil, 96), 255, 255, 255)
+        canvas.drawRoundRect(flatBox, radius, radius, flatFill)
+        val half = density * 0.75f
+        flatBox.inset(half, half)
+        flatRim.style = android.graphics.Paint.Style.STROKE
+        flatRim.strokeWidth = half * 2f
+        flatRim.color = Color.argb(if (night) 70 else 150, 255, 255, 255)
+        val r = (radius - half).coerceAtLeast(0f)
+        canvas.drawRoundRect(flatBox, r, r, flatRim)
+    }
+
+    /**
+     * Opened folder grid that follows the folder: [maxX] x [maxY] is the biggest grid of the folder's size mode
+     * (Grid 3x3, Row Nx1, Column 1xN, Big 2x2); the grid actually used is the smallest balanced one that holds [count]
+     * items, so the opened panel is never bigger than its content. Returns (columns shl 8) or rows.
+     */
+    @JvmStatic
+    fun fitFolderGrid(count: Int, maxX: Int, maxY: Int): Int {
+        val mx = maxX.coerceAtLeast(1)
+        val my = maxY.coerceAtLeast(1)
+        val n = count.coerceAtLeast(1)
+        var cols: Int
+        var rows: Int
+        if (my == 1) {
+            cols = minOf(mx, n)
+            rows = 1
+        } else if (mx == 1) {
+            cols = 1
+            rows = minOf(my, n)
+        } else {
+            cols = minOf(mx, Math.ceil(Math.sqrt(n.toDouble())).toInt())
+            rows = minOf(my, (n + cols - 1) / cols)
+            // a clamped row count means more columns are needed to hold everything on the page
+            if (cols * rows < n) cols = minOf(mx, (n + rows - 1) / rows)
+        }
+        return (cols shl 8) or rows
+    }
+
     private fun drawFolderGlass(
         view: View,
         canvas: Canvas,
@@ -571,7 +620,16 @@ object GlassEngine {
         val saved = if (clip != null) canvas.save() else -1
         if (clip != null) canvas.clipPath(clip)
         try {
-            return ViewGlass.drawView(view, canvas, left, top, width, height, radii, s.blurRadiusPx, tint, s.style)
+            val drawn = try {
+                ViewGlass.drawView(view, canvas, left, top, width, height, radii, s.blurRadiusPx, tint, s.style)
+            } catch (_: Throwable) {
+                false
+            }
+            if (drawn) return true
+            // Glass cannot draw here (the drag picture is a plain bitmap): paint the SAME full shape flat, so the stock
+            // small square never shows through.
+            drawFlatShape(view, canvas, left, top, width, height, radius, night, veil)
+            return true
         } finally {
             if (saved >= 0) canvas.restoreToCount(saved)
         }
