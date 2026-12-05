@@ -88,6 +88,12 @@ internal class HomeEditBar private constructor(
     private var hotVis = View.VISIBLE
     private var hotSlide = 0f
 
+    // home screen "steps back" like when a folder opens: workspace shrinks a little, a soft dim comes in
+    private var workspace: View? = null
+    private var wsScaleX = 1f
+    private var wsScaleY = 1f
+    private var dim = 0
+
     // window hooks
     private var watcher: Window.Callback? = null
     private var previousCallback: Window.Callback? = null
@@ -121,7 +127,11 @@ internal class HomeEditBar private constructor(
         val circle = minOf(dpi(62f), (screenW * 0.16f).toInt())
         val cellW = minOf(dpi(108f), (screenW * 0.27f).toInt())
 
-        val rootView = FrameLayout(activity).apply { clipChildren = false; clipToPadding = false }
+        val rootView = FrameLayout(activity).apply {
+            clipChildren = false
+            clipToPadding = false
+            setBackgroundColor(Color.argb(0, 0, 0, 0))
+        }
         val rowView = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -151,6 +161,9 @@ internal class HomeEditBar private constructor(
             val h = if (it.height > 0) it.height.toFloat() else dp(90f)
             hotSlide = minOf(h, dp(120f)) + dp(20f)
         }
+
+        workspace = activity.call("getWorkspace") as? View
+        workspace?.let { wsScaleX = it.scaleX; wsScaleY = it.scaleY }
 
         // start state: everything hidden until the animation moves it
         cells.forEach { it.alpha = 0f; it.translationY = dp(START_RISE); it.scaleX = START_SCALE; it.scaleY = START_SCALE }
@@ -256,6 +269,7 @@ internal class HomeEditBar private constructor(
             // fully gone: make it INVISIBLE so its (invisible) icons can't take taps through the gaps of the bar
             it.visibility = if (hp >= 1f) View.INVISIBLE else hotVis
         }
+        setRecede(RECEDE.getInterpolation((ms / RECEDE_MS).coerceIn(0f, 1f)))
         cells.forEachIndexed { i, c ->
             val local = ((ms - CELL_DELAY - i * STAGGER) / CELL_MS).coerceIn(0f, 1f)
             val move = SPRING.getInterpolation(local)
@@ -265,6 +279,16 @@ internal class HomeEditBar private constructor(
             c.scaleX = s
             c.scaleY = s
         }
+    }
+
+    /** [p] 0 = home screen as it was, 1 = stepped back (workspace [RECEDE_SCALE], dim [RECEDE_DIM]). */
+    private fun setRecede(p: Float) {
+        workspace?.let {
+            it.scaleX = wsScaleX + (wsScaleX * RECEDE_SCALE - wsScaleX) * p
+            it.scaleY = wsScaleY + (wsScaleY * RECEDE_SCALE - wsScaleY) * p
+        }
+        dim = (RECEDE_DIM * 255f * p).toInt().coerceIn(0, 255)
+        root?.setBackgroundColor(Color.argb(dim, 0, 0, 0))
     }
 
     /** Closes the bar. [animated] false = instant (used when the activity pauses). */
@@ -288,14 +312,16 @@ internal class HomeEditBar private constructor(
         val sS = FloatArray(n) { cells[it].scaleX }
         val hA = hotseat?.alpha ?: 0f
         val hT = hotseat?.translationY ?: 0f
+        val rStart = if (RECEDE_SCALE == 1f) 0f else ((workspace?.scaleX ?: wsScaleX) / wsScaleX - 1f) / (RECEDE_SCALE - 1f)
         hotseat?.visibility = hotVis // it must be drawable again before it fades back in
 
-        val total = maxOf(LEAVE_MS + LEAVE_STAGGER * (n - 1), HOT_BACK_DELAY + HOT_BACK_MS)
+        val total = maxOf(LEAVE_MS + LEAVE_STAGGER * (n - 1), HOT_BACK_DELAY + HOT_BACK_MS, RECEDE_BACK_MS)
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = total.toLong()
             interpolator = LinearInterpolator()
             addUpdateListener {
                 val ms = it.animatedFraction * total
+                setRecede(rStart * (1f - RECEDE_BACK.getInterpolation((ms / RECEDE_BACK_MS).coerceIn(0f, 1f))))
                 cells.forEachIndexed { i, c ->
                     // the last button leaves first, so it reads as the reverse of the entrance
                     val local = ((ms - (n - 1 - i) * LEAVE_STAGGER) / LEAVE_MS).coerceIn(0f, 1f)
@@ -334,6 +360,11 @@ internal class HomeEditBar private constructor(
             it.translationY = hotTy
             it.visibility = hotVis
         }
+        workspace?.let {
+            it.scaleX = wsScaleX
+            it.scaleY = wsScaleY
+        }
+        workspace = null
         removeWindowHooks()
         root?.let { (it.parent as? ViewGroup)?.removeView(it) }
         root = null
@@ -383,18 +414,108 @@ internal class HomeEditBar private constructor(
         false
     }
 
-    /** Widgets picker = Launcher3's WidgetsFullSheet.show(activity, animate). Reflection, because the engine can't link launcher classes. */
+    /**
+     * Widgets picker. The sheet class is not linked (the engine lives in framework.jar), so it is found by name, then by
+     * scanning the launcher's dex for `...widget...Sheet` classes, and as last resort through the stock long-press options.
+     * Every step is logged with the tag ThunderGlass ("home edit bar: ...") to see what this build really has.
+     */
     private fun openWidgets(): Boolean {
-        for (name in WIDGET_SHEETS) {
+        val names = LinkedHashSet<String>()
+        names.addAll(WIDGET_SHEETS)
+        names.addAll(scanWidgetSheets())
+        GlassLog.i("home edit bar: widget sheet candidates $names")
+        for (name in names) {
             val type = try {
                 Class.forName(name, true, activity.classLoader)
             } catch (_: Throwable) {
                 null
+            } ?: continue
+            if (invokeShow(null, type)) {
+                GlassLog.i("home edit bar: widgets opened through $name")
+                return true
             }
-            if (type == null) continue
-            if (type.callStatic("show", activity, true) != null) return true
-            // Kotlin companion (no @JvmStatic): WidgetsFullSheet.Companion.show(activity, true)
-            if (type.findField("Companion")?.get(null).call("show", activity, true) != null) return true
+            val companion = try {
+                type.findField("Companion")?.get(null)
+            } catch (_: Throwable) {
+                null
+            }
+            if (companion != null && invokeShow(companion, companion.javaClass)) {
+                GlassLog.i("home edit bar: widgets opened through $name.Companion")
+                return true
+            }
+        }
+        return openWidgetsFromStockOptions()
+    }
+
+    private fun scanWidgetSheets(): List<String> = try {
+        val out = ArrayList<String>()
+        @Suppress("DEPRECATION")
+        val dex = dalvik.system.DexFile(activity.packageCodePath)
+        val e = dex.entries()
+        while (e.hasMoreElements()) {
+            val n = e.nextElement()
+            if (n.startsWith("com.android.launcher3.") && n.contains("widget", true) && n.contains("Sheet") && !n.contains('$')) out += n
+        }
+        dex.close()
+        out.sortedBy { if (it.endsWith(".WidgetsFullSheet")) 0 else 1 }
+    } catch (t: Throwable) {
+        GlassLog.d("home edit bar: dex scan failed: $t")
+        emptyList()
+    }
+
+    private fun invokeShow(target: Any?, type: Class<*>): Boolean {
+        for (m in type.declaredMethods) {
+            if (m.name != "show") continue
+            val pt = m.parameterTypes
+            if (target == null && !java.lang.reflect.Modifier.isStatic(m.modifiers)) continue
+            if (pt.isEmpty() || pt.size > 2 || !pt[0].isInstance(activity)) continue
+            if (pt.size == 2 && pt[1] != java.lang.Boolean.TYPE) continue
+            try {
+                m.isAccessible = true
+                val r = if (pt.size == 2) m.invoke(target, activity, true) else m.invoke(target, activity)
+                if (r != null || m.returnType == Void.TYPE) return true
+            } catch (t: Throwable) {
+                GlassLog.i("home edit bar: ${type.name}.show failed: ${t.cause ?: t}")
+            }
+        }
+        return false
+    }
+
+    /** Last resort: find the stock "Widgets" option and run its own click handler. */
+    private fun openWidgetsFromStockOptions(): Boolean {
+        try {
+            val type = Class.forName("com.android.launcher3.popup.WorkspaceLongPressOptions", true, activity.classLoader)
+            val list = type.callStatic("getAll", activity) as? List<*> ?: return false
+            val label = launcherString("widget_button_text", "Widgets")
+            val anchor = row ?: activity.window.decorView
+            for (item in list) {
+                if (item == null) continue
+                val fields = generateSequence<Class<*>>(item.javaClass) { it.superclass }
+                    .flatMap { it.declaredFields.asSequence() }
+                    .onEach { it.isAccessible = true }
+                    .toList()
+                GlassLog.i("home edit bar: stock option ${item.javaClass.name} " + fields.joinToString { it.name + ":" + it.type.simpleName })
+                val values = fields.mapNotNull { f -> try { f.get(item) } catch (_: Throwable) { null } }
+                val matches = values.any { v ->
+                    (v is CharSequence && v.toString() == label) ||
+                        (v is Int && try { activity.getString(v) == label } catch (_: Throwable) { false })
+                }
+                if (!matches) continue
+                for (v in values) {
+                    when {
+                        v is View.OnClickListener -> { v.onClick(anchor); return true }
+                        v is View.OnLongClickListener -> { v.onLongClick(anchor); return true }
+                        v is Runnable -> { v.run(); return true }
+                        v.javaClass.name.startsWith("kotlin.jvm.functions.Function") || v.javaClass.interfaces.any { it.name.startsWith("kotlin.jvm.functions.Function") } -> {
+                            val n = v.javaClass.methods.firstOrNull { it.name == "invoke" && it.parameterTypes.size <= 1 } ?: continue
+                            if (n.parameterTypes.isEmpty()) n.invoke(v) else n.invoke(v, anchor)
+                            return true
+                        }
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            GlassLog.i("home edit bar: stock widgets option failed: ${t.cause ?: t}")
         }
         return false
     }
@@ -626,6 +747,12 @@ internal class HomeEditBar private constructor(
         private const val START_RISE = 34f // dp
         private const val START_SCALE = 0.7f
 
+        // the home screen stepping back (same idea as the folder open)
+        private const val RECEDE_MS = 380f
+        private const val RECEDE_BACK_MS = 320f
+        private const val RECEDE_SCALE = 0.93f
+        private const val RECEDE_DIM = 0.14f
+
         // exit
         private const val LEAVE_MS = 200f
         private const val LEAVE_STAGGER = 28f
@@ -634,6 +761,8 @@ internal class HomeEditBar private constructor(
         private const val HOT_BACK_DELAY = 70f
         private const val HOT_BACK_MS = 380f
 
+        private val RECEDE = DecelerateInterpolator(1.8f)
+        private val RECEDE_BACK = DecelerateInterpolator(1.4f)
         private val HOT_OUT = AccelerateInterpolator(1.4f)
         private val SPRING = OvershootInterpolator(1.25f)
         private val FADE = DecelerateInterpolator(1.4f)
