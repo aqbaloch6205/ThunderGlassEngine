@@ -1,0 +1,683 @@
+package com.thunder.glass
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.app.Application
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.CornerPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowInsets
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
+import android.view.animation.OvershootInterpolator
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import com.thunder.glass.internal.GlassLog
+import com.thunder.glass.internal.Guard
+import com.thunder.glass.internal.call
+import com.thunder.glass.internal.callStatic
+import com.thunder.glass.internal.findField
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+/**
+ * OEM-style home edit bar. It replaces the stock long-press popup ("Home settings / Widgets / Wallpaper & style")
+ * with a row of round glass buttons that takes the place of the dock, like the OEM (ColorOS / nubia) launcher:
+ *
+ *  - the dock (hotseat) slides down and fades out, the buttons spring up one after the other
+ *  - a tap on the free home screen, Back, Home, a vertical swipe or a long-press (start of a drag) closes it again:
+ *    the buttons sink away and the dock bounces back. Horizontal swipes keep it open, so pages can still be changed.
+ *
+ * Plain Views only (no launcher classes are linked): the only things taken from the launcher are the hotseat View
+ * handed in by the smali hook, a few string resources and the widgets sheet, reached by reflection.
+ * Turn it off with `settings put system thunder_glass_home_edit_bar 0` (the hook then shows the stock popup).
+ */
+internal class HomeEditBar private constructor(
+    private val activity: Activity,
+    private val hotseat: View?
+) {
+
+    private val res = activity.resources
+    private val density = res.displayMetrics.density
+    private val night = (res.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var root: FrameLayout? = null
+    private var row: LinearLayout? = null
+    private val cells = ArrayList<View>()
+    private val icons = ArrayList<View>()
+
+    private var animator: ValueAnimator? = null
+    private var closing = false
+    private var finished = false
+    private var reShown = false
+
+    // dock state to restore
+    private var hotAlpha = 1f
+    private var hotTy = 0f
+    private var hotVis = View.VISIBLE
+    private var hotSlide = 0f
+
+    // window hooks
+    private var watcher: Window.Callback? = null
+    private var previousCallback: Window.Callback? = null
+    private var backCallback: OnBackInvokedCallback? = null
+    private var lifecycle: Application.ActivityLifecycleCallbacks? = null
+
+    // tap tracking
+    private var tracking = false
+    private var downX = 0f
+    private var downY = 0f
+    private val slop = ViewConfiguration.get(activity).scaledTouchSlop.toFloat()
+    private val longPress = Runnable {
+        if (tracking && !reShown) {
+            tracking = false
+            dismiss(true)
+        }
+    }
+
+    private fun dp(v: Float) = v * density
+    private fun dpi(v: Float) = (v * density + 0.5f).toInt()
+
+    // ------------------------------------------------------------------ build / show
+
+    private fun build(): Boolean {
+        val decor = activity.window?.decorView as? ViewGroup ?: return false
+        if (decor.width <= 0 || decor.height <= 0) return false
+        GlassEngine.init(activity)
+
+        val screenW = decor.width
+        val navBottom = decor.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())?.bottom ?: 0
+        val circle = minOf(dpi(62f), (screenW * 0.16f).toInt())
+        val cellW = minOf(dpi(108f), (screenW * 0.27f).toInt())
+
+        val rootView = FrameLayout(activity).apply { clipChildren = false; clipToPadding = false }
+        val rowView = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        for (item in items()) {
+            val cell = buildCell(item, circle)
+            rowView.addView(cell, LinearLayout.LayoutParams(cellW, ViewGroup.LayoutParams.WRAP_CONTENT))
+            cells += cell
+        }
+        rootView.addView(
+            rowView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply { bottomMargin = navBottom + dpi(30f) }
+        )
+        root = rootView
+        row = rowView
+
+        // dock: remember what to restore, and how far it has to travel
+        hotseat?.let {
+            hotAlpha = it.alpha
+            hotTy = it.translationY
+            hotVis = it.visibility
+            val h = if (it.height > 0) it.height.toFloat() else dp(90f)
+            hotSlide = minOf(h, dp(120f)) + dp(20f)
+        }
+
+        // start state: everything hidden until the animation moves it
+        cells.forEach { it.alpha = 0f; it.translationY = dp(START_RISE); it.scaleX = START_SCALE; it.scaleY = START_SCALE }
+
+        decor.addView(rootView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        installWindowHooks()
+        playShow()
+        return true
+    }
+
+    private class Item(val kind: Int, val label: String)
+
+    private fun items(): List<Item> = listOf(
+        Item(KIND_WALLPAPER, launcherString("styles_wallpaper_button_text", "Wallpaper & style")),
+        Item(KIND_WIDGETS, launcherString("widget_button_text", "Widgets")),
+        Item(KIND_SETTINGS, launcherString("settings_button_text", "Home settings"))
+    )
+
+    private fun launcherString(name: String, fallback: String): String = try {
+        val id = res.getIdentifier(name, "string", activity.packageName)
+        if (id != 0) activity.getString(id) else fallback
+    } catch (_: Throwable) {
+        fallback
+    }
+
+    private fun buildCell(item: Item, circle: Int): View {
+        val cell = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            isClickable = true
+            isFocusable = true
+            clipChildren = false
+        }
+        val icon = ImageView(activity).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            setImageDrawable(Glyph(item.kind, dpi(27f)))
+            // translucent grey disc; the live glass is drawn underneath it by the engine
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (night) Color.argb(58, 255, 255, 255) else Color.argb(84, 52, 56, 66))
+            }
+        }
+        cell.addView(icon, LinearLayout.LayoutParams(circle, circle))
+        GlassEngine.attach(icon, PrefKeys.POPUP)
+
+        val label = TextView(activity).apply {
+            text = item.label
+            setTextColor(Color.WHITE)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            gravity = Gravity.CENTER_HORIZONTAL
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setShadowLayer(dp(3f), 0f, dp(1f), Color.argb(120, 0, 0, 0))
+        }
+        cell.addView(
+            label,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dpi(8f); marginStart = dpi(4f); marginEnd = dpi(4f) }
+        )
+
+        cell.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> press(icon, true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> press(icon, false)
+            }
+            false
+        }
+        cell.setOnClickListener { onItem(item.kind) }
+        icons += icon
+        return cell
+    }
+
+    /** Springy press: the disc shrinks fast and pops back with a little overshoot. */
+    private fun press(v: View, down: Boolean) {
+        v.animate().cancel()
+        if (down) {
+            v.animate().scaleX(0.88f).scaleY(0.88f).setDuration(90).setInterpolator(DecelerateInterpolator()).start()
+        } else {
+            v.animate().scaleX(1f).scaleY(1f).setDuration(280).setInterpolator(OvershootInterpolator(2.4f)).start()
+        }
+    }
+
+    // ------------------------------------------------------------------ animation
+
+    private fun showTotalMs() = CELL_DELAY + STAGGER * (cells.size - 1).coerceAtLeast(0) + CELL_MS
+
+    private fun playShow() {
+        val total = showTotalMs()
+        renderShow(0f)
+        animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = total.toLong()
+            interpolator = LinearInterpolator()
+            addUpdateListener { renderShow(it.animatedFraction * total) }
+            start()
+        }
+    }
+
+    private fun renderShow(ms: Float) {
+        val hp = HOT_OUT.getInterpolation((ms / HOT_OUT_MS).coerceIn(0f, 1f))
+        hotseat?.let {
+            it.alpha = hotAlpha * (1f - hp)
+            it.translationY = hotTy + hotSlide * hp
+            // fully gone: make it INVISIBLE so its (invisible) icons can't take taps through the gaps of the bar
+            it.visibility = if (hp >= 1f) View.INVISIBLE else hotVis
+        }
+        cells.forEachIndexed { i, c ->
+            val local = ((ms - CELL_DELAY - i * STAGGER) / CELL_MS).coerceIn(0f, 1f)
+            val move = SPRING.getInterpolation(local)
+            c.alpha = FADE.getInterpolation((local * 1.6f).coerceAtMost(1f))
+            c.translationY = (1f - move) * dp(START_RISE)
+            val s = START_SCALE + (1f - START_SCALE) * move
+            c.scaleX = s
+            c.scaleY = s
+        }
+    }
+
+    /** Closes the bar. [animated] false = instant (used when the activity pauses). */
+    fun dismiss(animated: Boolean) {
+        if (closing) {
+            if (!animated) finish()
+            return
+        }
+        closing = true
+        handler.removeCallbacks(longPress)
+        animator?.cancel()
+        animator = null
+        if (!animated || cells.isEmpty()) {
+            finish()
+            return
+        }
+
+        val n = cells.size
+        val sA = FloatArray(n) { cells[it].alpha }
+        val sT = FloatArray(n) { cells[it].translationY }
+        val sS = FloatArray(n) { cells[it].scaleX }
+        val hA = hotseat?.alpha ?: 0f
+        val hT = hotseat?.translationY ?: 0f
+        hotseat?.visibility = hotVis // it must be drawable again before it fades back in
+
+        val total = maxOf(LEAVE_MS + LEAVE_STAGGER * (n - 1), HOT_BACK_DELAY + HOT_BACK_MS)
+        animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = total.toLong()
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                val ms = it.animatedFraction * total
+                cells.forEachIndexed { i, c ->
+                    // the last button leaves first, so it reads as the reverse of the entrance
+                    val local = ((ms - (n - 1 - i) * LEAVE_STAGGER) / LEAVE_MS).coerceIn(0f, 1f)
+                    val p = LEAVE.getInterpolation(local)
+                    c.alpha = sA[i] * (1f - p)
+                    c.translationY = sT[i] + (dp(LEAVE_SINK) - sT[i]) * p
+                    val s = sS[i] + (LEAVE_SCALE - sS[i]) * p
+                    c.scaleX = s
+                    c.scaleY = s
+                }
+                hotseat?.let { h ->
+                    val local = ((ms - HOT_BACK_DELAY) / HOT_BACK_MS).coerceIn(0f, 1f)
+                    h.alpha = hA + (hotAlpha - hA) * FADE.getInterpolation((local * 1.5f).coerceAtMost(1f))
+                    h.translationY = hT + (hotTy - hT) * HOT_BOUNCE.getInterpolation(local)
+                }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(a: Animator) { cancelled = true }
+                override fun onAnimationEnd(a: Animator) { if (!cancelled) finish() }
+            })
+            start()
+        }
+    }
+
+    /** Removes everything and puts the dock back exactly as it was. Safe to call more than once. */
+    private fun finish() {
+        if (finished) return
+        finished = true
+        closing = true
+        handler.removeCallbacks(longPress)
+        animator?.cancel()
+        animator = null
+        hotseat?.let {
+            it.alpha = hotAlpha
+            it.translationY = hotTy
+            it.visibility = hotVis
+        }
+        removeWindowHooks()
+        root?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        root = null
+        row = null
+        cells.clear()
+        icons.clear()
+        if (current === this) current = null
+    }
+
+    // ------------------------------------------------------------------ actions
+
+    private fun onItem(kind: Int) {
+        if (closing) return
+        try {
+            activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        } catch (_: Throwable) {
+        }
+        val ok = when (kind) {
+            KIND_WALLPAPER -> openWallpaper()
+            KIND_WIDGETS -> openWidgets()
+            else -> openHomeSettings()
+        }
+        if (!ok) Toast.makeText(activity, "Not available", Toast.LENGTH_SHORT).show()
+        dismiss(true)
+    }
+
+    private fun openWallpaper(): Boolean {
+        val pkg = launcherString("wallpaper_picker_package", "")
+        fun intent(withPackage: Boolean) = Intent(Intent.ACTION_SET_WALLPAPER)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("com.android.wallpaper.LAUNCH_SOURCE", "app_launched_launcher")
+            .also { if (withPackage && pkg.isNotEmpty()) it.setPackage(pkg) }
+        return start(intent(true)) || start(intent(false))
+    }
+
+    private fun openHomeSettings(): Boolean = start(
+        Intent(Intent.ACTION_APPLICATION_PREFERENCES)
+            .setPackage(activity.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
+
+    private fun start(intent: Intent): Boolean = try {
+        activity.startActivity(intent)
+        true
+    } catch (t: Throwable) {
+        GlassLog.d("home edit bar: cannot start $intent: $t")
+        false
+    }
+
+    /** Widgets picker = Launcher3's WidgetsFullSheet.show(activity, animate). Reflection, because the engine can't link launcher classes. */
+    private fun openWidgets(): Boolean {
+        for (name in WIDGET_SHEETS) {
+            val type = try {
+                Class.forName(name, true, activity.classLoader)
+            } catch (_: Throwable) {
+                null
+            }
+            if (type == null) continue
+            if (type.callStatic("show", activity, true) != null) return true
+            // Kotlin companion (no @JvmStatic): WidgetsFullSheet.Companion.show(activity, true)
+            if (type.findField("Companion")?.get(null).call("show", activity, true) != null) return true
+        }
+        return false
+    }
+
+    // ------------------------------------------------------------------ closing triggers
+
+    private fun installWindowHooks() {
+        val window = activity.window ?: return
+        // taps / swipes / Back: seen on the way to the launcher, never consumed (pages still swipe, icons still open)
+        previousCallback = window.callback
+        previousCallback?.let {
+            val w = Watcher(it)
+            watcher = w
+            window.callback = w
+        }
+        try {
+            val cb = OnBackInvokedCallback { dismiss(true) }
+            activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
+            backCallback = cb
+        } catch (t: Throwable) {
+            GlassLog.d("home edit bar: back callback failed: $t")
+        }
+        val lc = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(a: Activity, s: Bundle?) {}
+            override fun onActivityStarted(a: Activity) {}
+            override fun onActivityResumed(a: Activity) {}
+            override fun onActivityPaused(a: Activity) { if (a === activity) dismiss(false) }
+            override fun onActivityStopped(a: Activity) { if (a === activity) dismiss(false) }
+            override fun onActivitySaveInstanceState(a: Activity, s: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) { if (a === activity) dismiss(false) }
+        }
+        lifecycle = lc
+        activity.registerActivityLifecycleCallbacks(lc)
+    }
+
+    private fun removeWindowHooks() {
+        try {
+            val window = activity.window
+            if (window != null && window.callback === watcher && previousCallback != null) window.callback = previousCallback
+        } catch (_: Throwable) {
+        }
+        watcher = null
+        previousCallback = null
+        backCallback?.let {
+            try {
+                activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
+            } catch (_: Throwable) {
+            }
+        }
+        backCallback = null
+        lifecycle?.let {
+            try {
+                activity.unregisterActivityLifecycleCallbacks(it)
+            } catch (_: Throwable) {
+            }
+        }
+        lifecycle = null
+    }
+
+    private inner class Watcher(private val base: Window.Callback) : Window.Callback by base {
+
+        override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
+            if (event != null) Guard.run(TAG, Unit) { track(event) }
+            return base.dispatchTouchEvent(event)
+        }
+
+        override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
+            if (event != null && !closing && event.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP) dismiss(true)
+                return true
+            }
+            return base.dispatchKeyEvent(event)
+        }
+    }
+
+    private fun insideBar(rawX: Float, rawY: Float): Boolean {
+        val r = row ?: return false
+        val loc = IntArray(2)
+        r.getLocationOnScreen(loc)
+        val pad = dp(6f)
+        return rawX >= loc[0] - pad && rawX <= loc[0] + r.width + pad &&
+            rawY >= loc[1] - pad && rawY <= loc[1] + r.height + pad
+    }
+
+    /**
+     * tap on the free home screen -> close; vertical swipe (all apps / shade) -> close; long-press (a drag starts, the
+     * dock must be back to drop on) -> close; horizontal swipe (changing page) -> stay open.
+     */
+    private fun track(e: MotionEvent) {
+        if (closing) return
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                handler.removeCallbacks(longPress)
+                tracking = !insideBar(e.rawX, e.rawY)
+                if (tracking) {
+                    downX = e.rawX
+                    downY = e.rawY
+                    reShown = false
+                    // a little after the launcher's own long-press, which would just call show() again on empty space
+                    handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong() + 150L)
+                }
+            }
+            MotionEvent.ACTION_MOVE -> if (tracking) {
+                val dx = e.rawX - downX
+                val dy = e.rawY - downY
+                if (hypot(dx, dy) > slop) {
+                    handler.removeCallbacks(longPress)
+                    tracking = false
+                    if (abs(dy) > abs(dx)) dismiss(true)
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                handler.removeCallbacks(longPress)
+                if (tracking) {
+                    tracking = false
+                    if (!reShown) dismiss(true)
+                }
+            }
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
+                handler.removeCallbacks(longPress)
+                tracking = false
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ glyphs
+
+    /** White line icons drawn from paths on a 24 unit grid (no launcher resources needed). */
+    private class Glyph(private val kind: Int, private val size: Int) : Drawable() {
+
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.WHITE
+            strokeWidth = 1.9f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.WHITE
+        }
+        private val rect = RectF()
+        private val path = Path()
+
+        override fun getIntrinsicWidth() = size
+        override fun getIntrinsicHeight() = size
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.isEmpty) return
+            canvas.save()
+            canvas.translate(b.left.toFloat(), b.top.toFloat())
+            val s = b.width() / 24f
+            canvas.scale(s, s)
+            when (kind) {
+                KIND_WALLPAPER -> {
+                    rect.set(3.2f, 4.2f, 20.8f, 19.8f)
+                    canvas.drawRoundRect(rect, 3.6f, 3.6f, stroke)
+                    canvas.drawCircle(8.6f, 9.4f, 1.7f, fill)
+                    path.reset()
+                    path.moveTo(3.6f, 17.4f)
+                    path.lineTo(9.4f, 12.2f)
+                    path.lineTo(13.1f, 15.6f)
+                    path.lineTo(15.6f, 13.4f)
+                    path.lineTo(20.4f, 17.8f)
+                    canvas.drawPath(path, stroke)
+                }
+                KIND_WIDGETS -> {
+                    rect.set(4f, 4f, 10.4f, 10.4f)
+                    canvas.drawRoundRect(rect, 2f, 2f, stroke)
+                    rect.set(4f, 13.6f, 10.4f, 20f)
+                    canvas.drawRoundRect(rect, 2f, 2f, stroke)
+                    rect.set(13.6f, 13.6f, 20f, 20f)
+                    canvas.drawRoundRect(rect, 2f, 2f, stroke)
+                    canvas.save()
+                    canvas.rotate(45f, 16.8f, 7.2f)
+                    rect.set(13.9f, 4.3f, 19.7f, 10.1f)
+                    canvas.drawRoundRect(rect, 1.8f, 1.8f, stroke)
+                    canvas.restore()
+                }
+                else -> {
+                    path.reset()
+                    for (k in 0..5) {
+                        val a = Math.toRadians(-90.0 + 60.0 * k)
+                        val x = (12.0 + 9.2 * cos(a)).toFloat()
+                        val y = (12.0 + 9.2 * sin(a)).toFloat()
+                        if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    path.close()
+                    stroke.pathEffect = CornerPathEffect(2.6f)
+                    canvas.drawPath(path, stroke)
+                    stroke.pathEffect = null
+                    canvas.drawCircle(12f, 12f, 3.3f, stroke)
+                }
+            }
+            canvas.restore()
+        }
+
+        override fun setAlpha(alpha: Int) {
+            stroke.alpha = alpha
+            fill.alpha = alpha
+            invalidateSelf()
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            stroke.colorFilter = colorFilter
+            fill.colorFilter = colorFilter
+            invalidateSelf()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+
+    // ------------------------------------------------------------------ entry
+
+    companion object {
+        private const val TAG = "HomeEditBar"
+
+        private const val KIND_WALLPAPER = 0
+        private const val KIND_WIDGETS = 1
+        private const val KIND_SETTINGS = 2
+
+        // entrance
+        private const val HOT_OUT_MS = 240f
+        private const val CELL_DELAY = 90f
+        private const val STAGGER = 45f
+        private const val CELL_MS = 440f
+        private const val START_RISE = 34f // dp
+        private const val START_SCALE = 0.7f
+
+        // exit
+        private const val LEAVE_MS = 200f
+        private const val LEAVE_STAGGER = 28f
+        private const val LEAVE_SINK = 26f // dp
+        private const val LEAVE_SCALE = 0.82f
+        private const val HOT_BACK_DELAY = 70f
+        private const val HOT_BACK_MS = 380f
+
+        private val HOT_OUT = AccelerateInterpolator(1.4f)
+        private val SPRING = OvershootInterpolator(1.25f)
+        private val FADE = DecelerateInterpolator(1.4f)
+        private val LEAVE = AccelerateInterpolator(1.3f)
+        private val HOT_BOUNCE = OvershootInterpolator(0.9f)
+
+        private val WIDGET_SHEETS = arrayOf(
+            "com.android.launcher3.widget.picker.WidgetsFullSheet",
+            "com.android.launcher3.widget.WidgetsFullSheet"
+        )
+
+        @Volatile
+        private var current: HomeEditBar? = null
+
+        /** true = handled (shown or already open), false = host should show its stock popup. */
+        fun show(activity: Activity, hotseat: View?): Boolean {
+            if (!ModulePrefs.boolean("home_edit_bar", true)) return false
+            val open = current
+            if (open != null) {
+                if (open.activity === activity && !open.closing) {
+                    open.reShown = true // long-press on empty space while it is open: just keep it
+                    return true
+                }
+                open.finish() // an older one still sinking away: end it so the dock state is clean
+            }
+            val bar = HomeEditBar(activity, hotseat)
+            current = bar
+            val ok = try {
+                bar.build()
+            } catch (t: Throwable) {
+                GlassLog.e("home edit bar failed", t)
+                false
+            }
+            if (!ok) {
+                bar.finish()
+                current = null
+            }
+            return ok
+        }
+
+        fun dismissCurrent(animated: Boolean) {
+            current?.dismiss(animated)
+        }
+
+        fun isShown(): Boolean = current?.let { !it.closing } ?: false
+    }
+}

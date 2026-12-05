@@ -852,6 +852,25 @@ object GlassEngine {
             true
         }
 
+    // ------------------------------------------------------------------ home edit bar
+
+    /**
+     * OEM-style home edit bar: round glass buttons (wallpaper & style, widgets, home settings) in place of the dock, the dock
+     * slides away and comes back on close. [hotseat] is the launcher's Hotseat view (may be null). Returns false when it is
+     * switched off (`thunder_glass_home_edit_bar` = 0) or failed, so the host shows its stock long-press popup instead.
+     */
+    @JvmStatic
+    fun showHomeEditBar(activity: Activity, hotseat: View?): Boolean = Guard.run(TAG, false) {
+        HomeEditBar.show(activity, hotseat)
+    }
+
+    /** Closes the edit bar with its exit animation (call it from Launcher.onNewIntent: Home pressed). */
+    @JvmStatic
+    fun dismissHomeEditBar() = Guard.run(TAG, Unit) { HomeEditBar.dismissCurrent(true) }
+
+    @JvmStatic
+    fun isHomeEditBarShown(): Boolean = Guard.run(TAG, false) { HomeEditBar.isShown() }
+
     @Volatile
     private var lastEditedName: String? = null
 

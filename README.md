@@ -46,6 +46,8 @@ Example: `settings put system thunder_glass_tile_tint 40`. Default for `enabled`
 | `NotificationShadeWindowView.dispatchTouchEvent` | `onShadeTouch(event)` |
 | `PreviewBackground.drawBackground` (start; closed folder icon) | `if (drawFolderIcon(view, canvas, style, previewSize, scale, offX, offY, scaledRadius, clipPathOrNull)) skip stock fill` |
 | `Folder.dispatchDraw` (open folder panel) | `if (drawFolderPanel(this, canvas)) skip BlurBackgroundHelper + mBackground` |
+| `Launcher.showDefaultOptions` (long-press on empty home screen), at the start | `if (showHomeEditBar(launcher, launcher.getHotseat())) return` else stock popup (catch-all in smali = stock popup if the engine is missing) |
+| `Launcher.onNewIntent` (Home pressed), at the start | `dismissHomeEditBar()` |
 | long-press popup of a folder (`FolderSystemShortcuts`) | `PopupData` "Customize folder" -> `FolderStylePickerSheet.Companion.show` -> `showFolderEditor` |
 | `FolderIcon.getFolderStyle` (style 0 -> default) | `defaultFolderStyle()`; setting `folder_square` (0/1, default 1) |
 | app open/close remote animation start (`RemoteAnimationRunner.onAnimationStart`, apps array) (after) | `onAppAnimationTargets(apps)` (animating apps, open and close, are kept out of the glass backdrop) |
@@ -80,3 +82,9 @@ compile fixes: send the log.
 ## Notification numbers (switch `thunder_badge_numbers`, default 1)
 - Every BubbleTextView (home, dock, open folder, drawer): `BubbleTextView.drawDotIfNecessary` first line -> `if (drawAppBadge(this, canvas)) return` (smali hook, needs BubbleTextView.smali).
 - Closed folder: `FolderIcon.drawDot` first line -> `if (drawFolderBadges(this, canvas)) return`. Each shown app gets its own badge on its mini icon; apps not on the shown preview page add up to one small badge on the folder corner.
+
+## Home edit bar (OEM look, replaces the long-press popup)
+Round glass buttons (Wallpaper & style, Widgets, Home settings) in place of the dock: the dock slides down + fades, the buttons spring up
+one after the other; close = tap on free space, Back, Home, vertical swipe or long-press (drag start). Horizontal swipes keep it open.
+Off switch: `settings put system thunder_glass_home_edit_bar 0` (stock popup again). Glass surface = `popup` (its blur/tint settings apply).
+Widgets sheet is reached by reflection (`WidgetsFullSheet.show`), wallpaper/settings by intent. Code: `HomeEditBar.kt`.
