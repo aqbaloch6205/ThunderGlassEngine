@@ -268,6 +268,8 @@ object GlassEngine {
             FolderPrefs.MODE_BIG, FolderPrefs.MODE_TILE -> TILE_R_BIG * size
             FolderPrefs.MODE_SPOT -> TILE_R_SPOT * size
             FolderPrefs.MODE_ORB -> 0.5f * minOf(width, height) // full circle
+            FolderPrefs.MODE_DUO -> TILE_R_DUO * size
+            FolderPrefs.MODE_ARCH -> TILE_R_ARCH_BOTTOM * minOf(width, height)
             FolderPrefs.MODE_LEAF -> TILE_R_LEAF_BIG * minOf(width, height)
             FolderPrefs.MODE_COLUMN -> TILE_R_COLUMN * size
             else -> TILE_R_ROW * size // row: rounded square corners like Big / Column, not a full pill
@@ -280,8 +282,13 @@ object GlassEngine {
      * differ (Leaf). Null = all four corners use [folderRadius].
      */
     internal fun folderRadii(homeMode: Int, size: Float, width: Float, height: Float): FloatArray? {
-        if (homeMode != FolderPrefs.MODE_LEAF) return null
         val m = minOf(width, height)
+        if (homeMode == FolderPrefs.MODE_ARCH) {
+            val top = TILE_R_ARCH_TOP * m
+            val bottom = TILE_R_ARCH_BOTTOM * m
+            return floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
+        }
+        if (homeMode != FolderPrefs.MODE_LEAF) return null
         val big = TILE_R_LEAF_BIG * m
         val small = TILE_R_LEAF_SMALL * m
         return floatArrayOf(big, big, small, small, big, big, small, small)
@@ -382,8 +389,9 @@ object GlassEngine {
     fun previewSlots(mode: Int, count: Int): Int = when (mode) {
         FolderPrefs.MODE_COLUMN -> 3
         FolderPrefs.MODE_ROW -> if (count >= 4) 4 else 3
-        FolderPrefs.MODE_BIG, FolderPrefs.MODE_ORB, FolderPrefs.MODE_LEAF -> 4
+        FolderPrefs.MODE_BIG, FolderPrefs.MODE_ORB, FolderPrefs.MODE_LEAF, FolderPrefs.MODE_ARCH -> 4
         FolderPrefs.MODE_SPOT -> 3
+        FolderPrefs.MODE_DUO -> 2
         else -> 9
     }
 
@@ -442,7 +450,7 @@ object GlassEngine {
         mode: Int, index: Int, numItems: Int,
         avail: Float, extraX: Float, extraY: Float, icon: Float, out: FloatArray
     ) {
-        if (mode == FolderPrefs.MODE_ORB || mode == FolderPrefs.MODE_LEAF || mode == FolderPrefs.MODE_SPOT) {
+        if (isShaped(mode)) {
             shapedSlot(mode, index, numItems, avail, extraX, extraY, icon, out)
             return
         }
@@ -527,12 +535,82 @@ object GlassEngine {
         out[2] = if (icon > 0f) size / icon * k else 1f
     }
 
+    /** Looks whose icon positions come from [shapedSlot] (everything added after Big / Tile / Row / Column). */
+    internal fun isShaped(mode: Int) =
+        mode == FolderPrefs.MODE_ORB || mode == FolderPrefs.MODE_LEAF || mode == FolderPrefs.MODE_SPOT ||
+            mode == FolderPrefs.MODE_DUO || mode == FolderPrefs.MODE_ARCH
+
     /**
-     * Slots of the new square-tile looks. Positions are fractions of the tile side (the tile is square), icon sizes too:
-     *  - Orb  : 2x2 icons, kept small so the corners stay inside the circle
-     *  - Leaf : 2x2 icons, a bit bigger margin around them for the two big leaf corners
-     *  - Spot : one big icon on the left, two smaller on the right (a lone icon is centred, two icons are centred in height)
-     * With more apps than slots the last slot holds a 2x2 block of small icons, like the other shapes.
+     * Icon slots of a shaped look: Spotlight 3, Duo 2, the 2x2 looks 4. With more apps than slots the last slot is a 2x2
+     * block of small icons.
+     */
+    internal fun shapedSlots(mode: Int) = when (mode) {
+        FolderPrefs.MODE_SPOT -> 3
+        FolderPrefs.MODE_DUO -> 2
+        else -> 4
+    }
+
+    /**
+     * Where [slot] sits in a SQUARE shaped look (Orb, Leaf, Arch, Spotlight) holding [n] apps: out = centre u, centre v and
+     * icon size c, all as fractions of the tile side. The icons are always centred in the shape:
+     *  - Orb / Leaf / Arch: 4+ apps a 2x2 block; 3 apps two on top and one centred below; 2 apps side by side in the
+     *    middle; 1 app big in the middle. (Fewer apps = bigger icons, so a sparse folder never looks empty.)
+     *  - Spotlight: one big icon left, two smaller right; two apps are centred in height, a lone app is centred.
+     */
+    internal fun shapedFrac(mode: Int, slot: Int, n: Int, out: FloatArray) {
+        if (mode == FolderPrefs.MODE_SPOT) {
+            when (slot) {
+                0 -> {
+                    out[0] = if (n <= 1) 0.5f else 0.32f
+                    out[1] = 0.5f
+                    out[2] = if (n <= 1) SPOT_BIG_ALONE else SPOT_BIG
+                }
+                else -> {
+                    out[0] = 0.76f
+                    out[1] = if (n <= 2) 0.5f else if (slot == 1) 0.325f else 0.675f
+                    out[2] = SPOT_SMALL
+                }
+            }
+            return
+        }
+        val icon: Float
+        val gap: Float
+        when (mode) {
+            FolderPrefs.MODE_ORB -> { icon = ORB_ICON; gap = ORB_GAP }
+            FolderPrefs.MODE_ARCH -> { icon = ARCH_ICON; gap = ARCH_GAP }
+            else -> { icon = LEAF_ICON; gap = LEAF_GAP }
+        }
+        val off = (icon + gap) / 2f
+        when {
+            n >= 4 -> {
+                out[0] = 0.5f + (if (slot % 2 == 0) -off else off)
+                out[1] = 0.5f + (if (slot / 2 == 0) -off else off)
+                out[2] = icon
+            }
+            n == 3 -> {
+                // two on top, one centred below; the group is centred vertically
+                out[0] = if (slot == 2) 0.5f else 0.5f + (if (slot == 0) -off else off)
+                out[1] = 0.5f + (if (slot < 2) -off else off) * 0.95f
+                out[2] = icon
+            }
+            n == 2 -> {
+                val big = icon * 1.12f
+                out[0] = 0.5f + (if (slot == 0) -1f else 1f) * (big + gap) / 2f
+                out[1] = 0.5f
+                out[2] = big
+            }
+            else -> {
+                out[0] = 0.5f
+                out[1] = 0.5f
+                out[2] = icon * 1.55f
+            }
+        }
+    }
+
+    /**
+     * Slots of the shaped looks (see [shapedFrac] for the square ones). Duo is a slim pill: two icons side by side, as big
+     * as the pill is high, centred (one app: bigger, in the middle). With more apps than slots the last slot holds a 2x2
+     * block of small icons, like the other shapes.
      */
     private fun shapedSlot(
         mode: Int, index: Int, numItems: Int,
@@ -541,44 +619,29 @@ object GlassEngine {
         val tileW = avail + extraX
         val tileH = avail + extraY
         val ref = minOf(tileW, tileH)
-        val slots = if (mode == FolderPrefs.MODE_SPOT) 3 else 4
+        val slots = shapedSlots(mode)
         var slot = index
         var mini = -1
         if (numItems > slots && index >= slots - 1) {
             slot = slots - 1
             mini = (index - (slots - 1)).coerceIn(0, 3)
         }
-        var u: Float
-        var v: Float
+        val cx: Float
+        val cy: Float
         val c: Float
-        when (mode) {
-            FolderPrefs.MODE_SPOT -> when (slot) {
-                0 -> {
-                    u = if (numItems <= 1) 0.5f else 0.32f
-                    v = 0.5f
-                    c = (if (numItems <= 1) SPOT_BIG_ALONE else SPOT_BIG) * ref
-                }
-                else -> {
-                    u = 0.76f
-                    v = if (numItems <= 2) 0.5f else if (slot == 1) 0.325f else 0.675f
-                    c = SPOT_SMALL * ref
-                }
-            }
-            FolderPrefs.MODE_ORB -> {
-                val off = (ORB_ICON + ORB_GAP) / 2f
-                u = 0.5f + (if (slot % 2 == 0) -off else off)
-                v = 0.5f + (if (slot / 2 == 0) -off else off)
-                c = ORB_ICON * ref
-            }
-            else -> {
-                val off = (LEAF_ICON + LEAF_GAP) / 2f
-                u = 0.5f + (if (slot % 2 == 0) -off else off)
-                v = 0.5f + (if (slot / 2 == 0) -off else off)
-                c = LEAF_ICON * ref
-            }
+        if (mode == FolderPrefs.MODE_DUO) {
+            c = (if (numItems <= 1) DUO_ALONE else DUO_ICON) * tileH
+            val colW = (tileW - c * 2f) / 3f // equal space left, between and right
+            val tileLeft = -extraX / 2f
+            cx = if (numItems <= 1) tileLeft + tileW / 2f else tileLeft + colW + c / 2f + slot * (colW + c)
+            cy = tileH / 2f
+        } else {
+            val f = FloatArray(3)
+            shapedFrac(mode, slot, numItems, f)
+            c = f[2] * ref
+            cx = -extraX / 2f + tileW / 2f + (f[0] - 0.5f) * ref
+            cy = tileH / 2f + (f[1] - 0.5f) * ref
         }
-        val cx = -extraX / 2f + tileW / 2f + (u - 0.5f) * ref
-        val cy = tileH / 2f + (v - 0.5f) * ref
         var x = cx - c / 2f
         var y = cy - c / 2f
         var size = c
@@ -596,14 +659,18 @@ object GlassEngine {
         out[2] = if (icon > 0f) size / icon * k else 1f
     }
 
-    // new looks: icon size / gap as fractions of the tile side
-    private const val ORB_ICON = 0.29f
-    private const val ORB_GAP = 0.04f
-    private const val LEAF_ICON = 0.31f
-    private const val LEAF_GAP = 0.06f
+    // new looks: icon size / gap as fractions of the tile side (Duo: of the pill height)
+    private const val ORB_ICON = 0.34f
+    private const val ORB_GAP = 0.035f
+    private const val LEAF_ICON = 0.33f
+    private const val LEAF_GAP = 0.05f
+    private const val ARCH_ICON = 0.32f
+    private const val ARCH_GAP = 0.05f
     private const val SPOT_BIG = 0.46f
     private const val SPOT_BIG_ALONE = 0.50f
     private const val SPOT_SMALL = 0.30f
+    private const val DUO_ICON = 0.74f
+    private const val DUO_ALONE = 0.80f
 
     // tile look constants (taken from the old folder_tile_fix FolderIcon)
     private const val TILE_PAD = 0.07f
@@ -640,6 +707,11 @@ object GlassEngine {
     // Leaf: two opposite corners are big (top-left, bottom-right), the other two small; x the smaller tile side
     private const val TILE_R_LEAF_BIG = 0.42f
     private const val TILE_R_LEAF_SMALL = 0.13f
+    // Duo: slim pill (2x1 cells), nearly a full pill
+    private const val TILE_R_DUO = 0.45f
+    // Arch: round top corners, nearly square bottom corners; x the smaller tile side
+    private const val TILE_R_ARCH_TOP = 0.40f
+    private const val TILE_R_ARCH_BOTTOM = 0.14f
     private const val TILE_R_COLUMN = 0.38f
     // Row (3x1) folder corner radius; 0.38 = same as Column. Bigger = rounder, 0.5+ becomes a full pill again
     private const val TILE_R_ROW = 0.38f

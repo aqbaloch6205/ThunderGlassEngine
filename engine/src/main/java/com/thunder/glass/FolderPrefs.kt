@@ -11,8 +11,8 @@ import com.thunder.glass.internal.HostApplication
  *      GRID 3x3 (fits the apps) / ROW / COLUMN / BIG 2x2 / AUTO (fits the apps, up to the launcher's biggest grid) /
  *      WIDE 4x2 landscape panel / ROUND 3x3 with a soft, extra round panel
  *  - home mode ("home")  : how the closed folder looks on the home screen
- *      TILE 3x3 icons / BIG 2x2 / ROW 3x1 / COLUMN 1x2 / ORB round 2x2 / LEAF 2x2 with leaf corners /
- *      SPOT one big icon + small ones / AUTO (the best of these for the apps and the free space, see [autoHome])
+ *      TILE 3x3 icons / BIG 2x2 / ROW 3x1 / COLUMN 1x2 / DUO 2x1 / ORB round 2x2 / LEAF 2x2 with leaf corners /
+ *      ARCH 2x2 / SPOT one big icon + small ones / AUTO (the best of these for the apps and the free space, see [autoHome])
  *
  * AUTO is the default of every new folder. The home screen never sees AUTO: [homeMode] returns the shape that AUTO
  * resolved to (stored by FolderSpan.apply), so all drawing code only deals with real shapes.
@@ -46,6 +46,12 @@ internal object FolderPrefs {
     /** Pick the best look for the apps and the free space. Default of new folders. */
     const val MODE_AUTO = 8
 
+    /** Slim pill, 2x1 cells, two icons side by side: the smallest look, for folders with one or two apps. */
+    const val MODE_DUO = 9
+
+    /** 2x2-cell folder shaped like an arch / window: round top, nearly square bottom, 2x2 icons. */
+    const val MODE_ARCH = 10
+
     // ---- opened folder only (new looks). Ids 0..3 are shared with the home modes and read by FolderGridOrganizer.smali
     /** Opened folder: as many columns / rows as the apps need, up to the launcher's biggest folder grid. Default. */
     const val OPEN_AUTO = 5
@@ -56,7 +62,7 @@ internal object FolderPrefs {
     /** Opened folder: 3x3 grid in a soft, very round panel. */
     const val OPEN_ROUND = 7
 
-    private const val HOME_MAX = MODE_AUTO
+    private const val HOME_MAX = MODE_ARCH
     private const val OPEN_MAX = OPEN_ROUND
 
     private const val FILE = "thunder_glass_folders"
@@ -88,7 +94,7 @@ internal object FolderPrefs {
     fun homeMode(folderId: Long, context: Context? = null): Int {
         val m = rawHomeMode(folderId, context)
         if (m != MODE_AUTO) return m
-        return prefs(context)?.getInt("auto_$folderId", MODE_BIG)?.coerceIn(MODE_ROW, MODE_SPOT) ?: MODE_BIG
+        return prefs(context)?.getInt("auto_$folderId", MODE_BIG)?.coerceIn(MODE_ROW, MODE_ARCH) ?: MODE_BIG
     }
 
     fun setHomeMode(context: Context, folderId: Long, mode: Int) = write(context, "home_$folderId", mode, MODE_AUTO)
@@ -100,15 +106,29 @@ internal object FolderPrefs {
     }
 
     /**
-     * The best shape for [count] apps when there is room: up to 4 apps the Big 2x2 folder shows them all and nothing is
-     * wasted; with more apps the 3x3 tile shows nine of them, so the folder looks full and still fits the same 2x2 cells.
+     * The best shape for [count] apps when there is room, so no cell is wasted and every icon stays big:
+     * 1-2 apps Duo (2x1 cells), 3 apps Row (3x1), 4 apps Big (2x2, all four shown), 5 or more the 3x3 tile (nine shown).
      */
-    fun autoHome(count: Int): Int = if (count >= 5) MODE_TILE else MODE_BIG
+    fun autoHome(count: Int): Int = when {
+        count <= 2 -> MODE_DUO
+        count == 3 -> MODE_ROW
+        count == 4 -> MODE_BIG
+        else -> MODE_TILE
+    }
+
+    /** Shapes Auto may fall back to (in this order) when the cells of [best] are not free next to the folder. */
+    fun autoFallbacks(best: Int): IntArray = when (best) {
+        MODE_DUO -> intArrayOf(MODE_COLUMN)
+        MODE_ROW -> intArrayOf(MODE_BIG, MODE_COLUMN)
+        MODE_BIG -> intArrayOf(MODE_ROW, MODE_COLUMN)
+        else -> intArrayOf(MODE_ROW, MODE_COLUMN)
+    }
 
     /** Real shape behind [mode] for [count] apps (AUTO -> [autoHome]); used by the edit sheet preview. */
     fun resolveHome(mode: Int, count: Int): Int = if (mode == MODE_AUTO) autoHome(count) else mode
 
     /** Home shapes that use 2x2 cells and a square tile. */
     fun isSquareTile(mode: Int) =
-        mode == MODE_BIG || mode == MODE_TILE || mode == MODE_ORB || mode == MODE_LEAF || mode == MODE_SPOT
+        mode == MODE_BIG || mode == MODE_TILE || mode == MODE_ORB || mode == MODE_LEAF || mode == MODE_SPOT ||
+            mode == MODE_ARCH
 }

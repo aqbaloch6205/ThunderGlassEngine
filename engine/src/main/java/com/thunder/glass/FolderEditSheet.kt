@@ -27,7 +27,7 @@ import android.widget.TextView
 
 /**
  * "Edit folder" bottom sheet: name field, live preview and TWO scrollable rows of look choices, each with a title under its icon:
- * one for the folder icon on the home screen (Auto, 3x3, Big, Orb, Leaf, Spotlight, Row, Column), one for the opened
+ * one for the folder icon on the home screen (Auto, 3x3, Big, Duo, Row, Column, Orb, Leaf, Arch, Spotlight), one for the opened
  * folder (Auto, Grid, Big, Row, Column, Wide, Round). Auto is the default: it picks the best look by itself.
  * Plain Views only, so it can live in the engine and be called from any launcher.
  */
@@ -126,12 +126,12 @@ internal class FolderEditSheet(
     private var nameInitial = initialName
 
     private companion object {
-        // home screen: auto, tile 3x3, big 2x2, orb (round 2x2), leaf (2x2), spotlight (2x2), row 3x1, column 1x2 cells.
+        // home screen: auto, tile 3x3, big 2x2, duo 2x1, row 3x1, column 1x2, orb (round 2x2), leaf, arch, spotlight (2x2) cells.
         val HOME_MODES = intArrayOf(
-            FolderPrefs.MODE_AUTO, FolderPrefs.MODE_TILE, FolderPrefs.MODE_BIG, FolderPrefs.MODE_ORB,
-            FolderPrefs.MODE_LEAF, FolderPrefs.MODE_SPOT, FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN
+            FolderPrefs.MODE_AUTO, FolderPrefs.MODE_TILE, FolderPrefs.MODE_BIG, FolderPrefs.MODE_DUO, FolderPrefs.MODE_ROW,
+            FolderPrefs.MODE_COLUMN, FolderPrefs.MODE_ORB, FolderPrefs.MODE_LEAF, FolderPrefs.MODE_ARCH, FolderPrefs.MODE_SPOT
         )
-        val HOME_NAMES = arrayOf("Auto", "3x3", "Big", "Orb", "Leaf", "Spotlight", "Row", "Column")
+        val HOME_NAMES = arrayOf("Auto", "3x3", "Big", "Duo", "Row", "Column", "Orb", "Leaf", "Arch", "Spotlight")
         // open folder: auto, grid, big, row, column, wide 4x2, round (soft panel)
         val OPEN_MODES = intArrayOf(
             FolderPrefs.OPEN_AUTO, FolderPrefs.MODE_GRID, FolderPrefs.MODE_BIG, FolderPrefs.MODE_ROW,
@@ -310,7 +310,8 @@ internal class FolderEditSheet(
                 // Same rule as GlassEngine.folderSlot: the Row folder draws 4 icons side by side from 4 apps
                 FolderPrefs.MODE_ROW -> intArrayOf(if (count >= 4) 4 else 3, 1)
                 FolderPrefs.MODE_TILE -> intArrayOf(3, 3)
-                else -> intArrayOf(2, 2) // Big, Orb, Leaf, Spotlight
+                FolderPrefs.MODE_DUO -> intArrayOf(2, 1)
+                else -> intArrayOf(2, 2) // Big, Orb, Leaf, Arch, Spotlight
             }
             val n = count.coerceAtLeast(1)
             fun fit(mx: Int, my: Int): IntArray {
@@ -388,9 +389,18 @@ internal class FolderEditSheet(
                 canvas.drawPath(path, panel)
                 return
             }
+            if (m.isHome && m.target == FolderPrefs.MODE_ARCH) {
+                val top = side * 0.40f
+                val bottom = side * 0.14f
+                path.rewind()
+                path.addRoundRect(rect, floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom), Path.Direction.CW)
+                canvas.drawPath(path, panel)
+                return
+            }
             val r = when {
                 m.isHome && m.target == FolderPrefs.MODE_ORB -> side / 2f
                 m.isHome && m.target == FolderPrefs.MODE_SPOT -> side * 0.30f
+                m.isHome && m.target == FolderPrefs.MODE_DUO -> side * 0.45f
                 !m.isHome && m.target == FolderPrefs.OPEN_ROUND -> minOf(side * 0.28f, cell * 1.1f)
                 else -> cell * 0.55f
             }
@@ -402,8 +412,9 @@ internal class FolderEditSheet(
             val gap = cell * 0.18f
             // Orb / Leaf keep icons away from the round corners, so their panel padding is bigger
             val pad = when {
-                m.isHome && m.target == FolderPrefs.MODE_ORB -> cell * 0.62f
+                m.isHome && m.target == FolderPrefs.MODE_ORB -> cell * 0.55f
                 m.isHome && m.target == FolderPrefs.MODE_LEAF -> cell * 0.48f
+                m.isHome && m.target == FolderPrefs.MODE_ARCH -> cell * 0.48f
                 !m.isHome && m.target == FolderPrefs.OPEN_ROUND -> cell * 0.45f
                 else -> cell * 0.32f
             }
@@ -413,8 +424,8 @@ internal class FolderEditSheet(
             val top = cy - ph / 2f
             drawPanel(canvas, m, left, top, pw, ph, cell)
 
-            if (m.isHome && m.target == FolderPrefs.MODE_SPOT) {
-                drawSpot(canvas, left, top, minOf(pw, ph))
+            if (m.isHome && m.target != FolderPrefs.MODE_DUO && GlassEngine.isShaped(m.target)) {
+                drawShaped(canvas, left, top, minOf(pw, ph), m.target)
                 return
             }
             val d = dims(m.target, m.isHome)
@@ -444,22 +455,24 @@ internal class FolderEditSheet(
             }
         }
 
-        /** Spotlight: one big icon on the left, two smaller on the right (same fractions as GlassEngine.shapedSlot). */
-        private fun drawSpot(canvas: Canvas, left: Float, top: Float, side: Float) {
-            fun box(u: Float, v: Float, c: Float, color: Int) {
-                tile.color = color
-                val x = left + u * side - c / 2f
-                val y = top + v * side - c / 2f
-                rect.set(x, y, x + c, y + c)
-                canvas.drawRoundRect(rect, c * 0.28f, c * 0.28f, tile)
-            }
+        /** Orb / Leaf / Arch / Spotlight: icons at the same fractions the real folder uses (GlassEngine.shapedFrac). */
+        private fun drawShaped(canvas: Canvas, left: Float, top: Float, side: Float, mode: Int) {
             val n = count.coerceAtLeast(1)
-            val bigC = (if (n <= 1) 0.50f else 0.46f) * side
-            val smallC = 0.30f * side
-            box(if (n <= 1) 0.5f else 0.32f, 0.5f, bigC, palette[0])
-            if (n >= 2) box(0.76f, if (n <= 2) 0.5f else 0.325f, smallC, palette[1])
-            if (n == 3) box(0.76f, 0.675f, smallC, palette[2])
-            if (n > 3) drawMinis(canvas, left + 0.76f * side - smallC / 2f, top + 0.675f * side - smallC / 2f, smallC, 2)
+            val slots = GlassEngine.shapedSlots(mode)
+            val f = FloatArray(3)
+            for (slot in 0 until minOf(n, slots)) {
+                GlassEngine.shapedFrac(mode, slot, n, f)
+                val c = f[2] * side
+                val x = left + f[0] * side - c / 2f
+                val y = top + f[1] * side - c / 2f
+                if (n > slots && slot == slots - 1) {
+                    drawMinis(canvas, x, y, c, slot)
+                } else {
+                    tile.color = palette[slot % palette.size]
+                    rect.set(x, y, x + c, y + c)
+                    canvas.drawRoundRect(rect, c * 0.28f, c * 0.28f, tile)
+                }
+            }
         }
 
         private fun drawTile(canvas: Canvas, left: Float, top: Float, pad: Float, cell: Float, gap: Float, perRow: Int, i: Int, colorIndex: Int) {
@@ -560,6 +573,20 @@ internal class FolderEditSheet(
                     val small = box * 0.13f
                     path.rewind()
                     path.addRoundRect(rect, floatArrayOf(big, big, small, small, big, big, small, small), Path.Direction.CW)
+                    canvas.drawPath(path, outline)
+                    grid(canvas, gx, gy, 2, 2, 6.5f * d, 3f * d)
+                }
+                FolderPrefs.MODE_DUO -> {
+                    rect.set(gx - box / 2f - 3f * d, gy - box * 0.27f, gx + box / 2f + 3f * d, gy + box * 0.27f)
+                    canvas.drawRoundRect(rect, box * 0.27f, box * 0.27f, outline)
+                    grid(canvas, gx, gy, 2, 1, 9f * d, 4f * d)
+                }
+                FolderPrefs.MODE_ARCH -> {
+                    rect.set(gx - box / 2f, gy - box / 2f, gx + box / 2f, gy + box / 2f)
+                    val top = box * 0.40f
+                    val bottom = box * 0.14f
+                    path.rewind()
+                    path.addRoundRect(rect, floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom), Path.Direction.CW)
                     canvas.drawPath(path, outline)
                     grid(canvas, gx, gy, 2, 2, 6.5f * d, 3f * d)
                 }

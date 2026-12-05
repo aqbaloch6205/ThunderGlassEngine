@@ -27,6 +27,7 @@ internal object FolderSpan {
 
     fun wantX(mode: Int) = when {
         mode == FolderPrefs.MODE_ROW -> 3
+        mode == FolderPrefs.MODE_DUO -> 2
         FolderPrefs.isSquareTile(mode) -> 2
         else -> 1
     }
@@ -61,7 +62,7 @@ internal object FolderSpan {
         val step = if (sx > 1 && cellW in 1 until v.width) (v.width - cellW).toFloat() / (sx - 1) else v.width.toFloat() / sx
         val base = step * (cells - 1)
         // Row and Big tiles overhang their cells by the same amount, so their left / right edges line up with each other
-        if (mode == FolderPrefs.MODE_ROW) return (base + step * ROW_EXTRA_W).toInt()
+        if (mode == FolderPrefs.MODE_ROW || mode == FolderPrefs.MODE_DUO) return (base + step * ROW_EXTRA_W).toInt()
         // Tile (3x3 cells) gets the same side overhang as Big, so the edges line up
         return if (FolderPrefs.isSquareTile(mode)) (base + step * BIG_EXTRA_W).toInt() else base.toInt()
     }
@@ -86,7 +87,7 @@ internal object FolderSpan {
         // (and the apps) next to it instead of ending ~25px higher. Its slot maths spreads the 3 rows over the taller shape.
         // Orb / Leaf / Spotlight are square tiles too (the Orb must be a true circle)
         return if (mode == FolderPrefs.MODE_BIG || mode == FolderPrefs.MODE_ORB || mode == FolderPrefs.MODE_LEAF ||
-            mode == FolderPrefs.MODE_SPOT) minOf(base, extraX(v)) else base
+            mode == FolderPrefs.MODE_SPOT || mode == FolderPrefs.MODE_ARCH) minOf(base, extraX(v)) else base
     }
 
     /** The folder name sits under the shape, not in the middle of it. */
@@ -117,16 +118,13 @@ internal object FolderSpan {
 
     /**
      * Auto: the best look for [count] apps ([FolderPrefs.autoHome]) if its cells are free. If not, a slimmer shape that
-     * IS free is preferred over moving anything (few apps: Column 1x2 then Row 3x1; more apps: Row then Column).
+     * IS free is preferred over moving anything (see [FolderPrefs.autoFallbacks]).
      * Nothing free at all -> the best look, and the neighbours that are in the way go into the folder (FolderFit).
      */
     private fun pickAuto(icon: View, info: Any, count: Int): Int {
         val best = FolderPrefs.autoHome(count)
         if (fitsFree(icon, info, best)) return best
-        // few apps fit a slim shape well; many apps need the big one, so only slim-down when it holds them reasonably
-        val slim = if (count <= 3) intArrayOf(FolderPrefs.MODE_COLUMN, FolderPrefs.MODE_ROW)
-        else intArrayOf(FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN)
-        for (m in slim) if (fitsFree(icon, info, m)) return m
+        for (m in FolderPrefs.autoFallbacks(best)) if (fitsFree(icon, info, m)) return m
         return best
     }
 

@@ -110,7 +110,27 @@ object FolderMotion {
 
     private class Dep(val view: View, val layer: Int, val sx: Float, val sy: Float)
 
-    private class Clip(var h: Float, var r: Float)
+    private class Clip(var h: Float, var r: Float) {
+        /** Per-corner radii (8 values) while the closed shape has different corners (Leaf, Arch); null = [r] for all. */
+        var r8: FloatArray? = null
+    }
+
+    /**
+     * How the apps move for a closed look: [axis] says where the stagger starts (0 ripple out from the icon centre,
+     * 1 diagonal from the top-left, 2 left to right, 3 top to bottom, 4 big icon first), [spin] the little rotation they
+     * settle from, [arc] how much they swirl on the way, [openZ] the damping of the box spring (lower = livelier).
+     */
+    private class Style(val axis: Int, val spin: Float, val arc: Float, val openZ: Float)
+
+    private fun styleFor(mode: Int): Style = when (mode) {
+        FolderPrefs.MODE_ORB -> Style(0, 16f, 0.30f, 0.56f)
+        FolderPrefs.MODE_LEAF -> Style(1, 9f, 0.12f, 0.63f)
+        FolderPrefs.MODE_ARCH -> Style(3, 4f, 0.06f, 0.60f)
+        FolderPrefs.MODE_SPOT -> Style(4, 3f, 0.05f, 0.58f)
+        FolderPrefs.MODE_ROW, FolderPrefs.MODE_DUO -> Style(2, 5f, 0.08f, 0.64f)
+        FolderPrefs.MODE_COLUMN -> Style(3, 5f, 0.08f, 0.64f)
+        else -> Style(0, SPIN_DEG, ARC, OPEN_Z)
+    }
 
     private class State {
         val box = Sp(0f, 0f)
@@ -237,6 +257,13 @@ object FolderMotion {
         val n = list.size
         val total = if (open) OPEN_MS else CLOSE_MS
 
+        // the closed look of this folder decides the corner shape and how the apps move
+        val homeId = fld(fld(icon, "mInfo"), "id") as? Int
+        val mode = if (homeId != null) FolderPrefs.homeMode(homeId.toLong()) else FolderPrefs.MODE_BIG
+        val sty = styleFor(mode)
+        val openId = fld(fld(folder, "mInfo"), "id") as? Int
+        val roundOpen = openId != null && FolderPrefs.sizeMode(openId.toLong()) == FolderPrefs.OPEN_ROUND
+
         val st = states.getOrPut(folder) { State() }
         val now0 = System.nanoTime()
         val interrupted = st.endNs != 0L && now0 - st.endNs < INTERRUPT_WINDOW_NS
@@ -280,10 +307,14 @@ object FolderMotion {
         var s0 = 1f; var tx0 = 0f; var ty0 = 0f
         var iconW = 0f; var iconH = 0f
         var closedR = 0f
-        val openR = OPEN_RADIUS_DP * density
+        var closed8: FloatArray? = null
+        var openR = OPEN_RADIUS_DP * density
+        val outlinePath = android.graphics.Path()
         // per icon: start offset (folder-local px), start scale, delays
         val dx = FloatArray(n); val dy = FloatArray(n); val sc = FloatArray(n)
         val delay = FloatArray(n)
+        // where each icon sits in the open folder, 0..1 (used by the axis stagger)
+        val pu = FloatArray(n); val pv = FloatArray(n)
         // icons that sit on another page of the folder (or outside its visible area): never animated, otherwise they
         // fly across the screen towards their off-page cell
         val skip = BooleanArray(n)
@@ -324,7 +355,10 @@ object FolderMotion {
                 iy = il[1] - pl[1] + bounds.top * icon.scaleY
                 iw = (bounds.width() + ex) * icon.scaleX
                 ih = (bounds.height() + ey) * icon.scaleY
-                closedR = min(bounds.width() * icon.scaleX * CLOSED_RADIUS_RATIO, min(iw, ih) / 2f)
+                // the exact corners of this look (Orb a circle, Leaf / Arch uneven corners), not one fixed ratio
+                val size = bounds.width() * icon.scaleX
+                closedR = min(GlassEngine.folderRadius(mode, size, iw, ih), min(iw, ih) / 2f)
+                closed8 = GlassEngine.folderRadii(mode, size, iw, ih)
             } else {
                 iw = w * 0.3f; ih = h * 0.3f
                 ix = folder.left + (w - iw) / 2f
@@ -332,6 +366,8 @@ object FolderMotion {
                 closedR = min(iw, ih) * 0.3f
             }
             iconW = iw; iconH = ih
+            // Round open look: same corner radius as the panel glass (see GlassEngine.drawFolderPanel)
+            if (roundOpen) openR = max(openR, (min(w, h) * 0.20f).coerceIn(40f * density, 72f * density))
             folder.pivotX = 0f
             folder.pivotY = 0f
             s0 = (iw / w).coerceIn(0.05f, 1f)
@@ -352,6 +388,8 @@ object FolderMotion {
                 if (skip[i]) continue
                 val fx = folder.left + c[0]
                 val fy = folder.top + c[1]
+                pu[i] = (c[0] / w).coerceIn(0f, 1f)
+                pv[i] = (c[1] / h).coerceIn(0f, 1f)
                 dist[i] = hypot(fx - cxIcon, fy - cyIcon)
                 if (dist[i] > maxD) maxD = dist[i]
                 val glyph = ((fld(v, "mIconSize") as? Int)?.toFloat() ?: (v.width * 0.7f)).coerceAtLeast(1f)
@@ -368,8 +406,26 @@ object FolderMotion {
                     sc[i] = 0.3f
                 }
             }
+            // stagger coordinate 0..1 per icon, by the look's axis; normalised over the icons that really move
+            val tc = FloatArray(n)
+            var lo = Float.MAX_VALUE
+            var hi = -Float.MAX_VALUE
             for (i in 0 until n) {
-                val dn = dist[i] / maxD
+                if (skip[i]) continue
+                val t = when (sty.axis) {
+                    1 -> (pu[i] + pv[i]) / 2f
+                    2 -> pu[i]
+                    3 -> pv[i]
+                    4 -> if (i == 0) 0f else 1f + i
+                    else -> dist[i] / maxD
+                }
+                tc[i] = t
+                if (t < lo) lo = t
+                if (t > hi) hi = t
+            }
+            val rng = if (hi - lo > 1e-4f) hi - lo else 1f
+            for (i in 0 until n) {
+                val dn = ((tc[i] - lo) / rng).coerceIn(0f, 1f)
                 delay[i] = if (!ripple) {
                     if (open) i * ORDER_STAGGER_S else (n - 1 - i) * ORDER_STAGGER_S * 0.5f
                 } else if (open) {
@@ -381,7 +437,14 @@ object FolderMotion {
 
             folder.outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, max(1f, clip.h).toInt(), max(0f, clip.r))
+                    val r8 = clip.r8
+                    if (r8 != null) {
+                        outlinePath.rewind()
+                        outlinePath.addRoundRect(0f, 0f, view.width.toFloat(), max(1f, clip.h), r8, android.graphics.Path.Direction.CW)
+                        outline.setConvexPath(outlinePath)
+                    } else {
+                        outline.setRoundRect(0, 0, view.width, max(1f, clip.h).toInt(), max(0f, clip.r))
+                    }
                 }
             }
             folder.clipToOutline = true
@@ -390,7 +453,7 @@ object FolderMotion {
         }
 
         fun apply(timeS: Float, dt: Float) {
-            val boxZ = if (open) OPEN_Z else CLOSE_Z
+            val boxZ = if (open) sty.openZ else CLOSE_Z
             val boxW = if (open) OPEN_W else CLOSE_W
             st.box.step(if (open) 1f else 0f, boxZ, boxW, dt)
             val p = st.box.x
@@ -407,6 +470,15 @@ object FolderMotion {
             clip.h = (apparentH / s).coerceIn(1f, h)
             val appR = closedR + (openR - closedR) * pc
             clip.r = min(appR / s, min(w, clip.h) / 2f)
+            val c8 = closed8
+            if (c8 != null) {
+                // uneven closed corners grow into the even open corners
+                val lim = min(w, clip.h) / 2f
+                val cur = clip.r8 ?: FloatArray(8).also { clip.r8 = it }
+                for (k in 0 until 8) cur[k] = min(((c8[k] + (openR - c8[k]) * pc) / s), lim)
+            } else {
+                clip.r8 = null
+            }
             folder.invalidateOutline()
 
             // glass <-> icon cross fade, all driven by the box position (interrupt-safe)
@@ -436,10 +508,10 @@ object FolderMotion {
                 val v = list[i]
                 val sv = sc[i] + (1f - sc[i]) * q
                 v.scaleX = sv; v.scaleY = sv
-                val arc = ARC * 4f * q * (1f - q)
+                val arc = sty.arc * 4f * q * (1f - q)
                 v.translationX = dx[i] * (1f - q) - dy[i] * arc
                 v.translationY = dy[i] * (1f - q) + dx[i] * arc
-                v.rotation = SPIN_DEG * (1f - q).coerceIn(-0.3f, 1f)
+                v.rotation = sty.spin * (1f - q).coerceIn(-0.3f, 1f)
                 v.alpha = if (open) ss(q / FADE_END) else ss(q / CLOSE_FADE_END)
             }
             st.depth.step(if (open) 1f else 0f, DEPTH_Z, if (open) DEPTH_OPEN_W else DEPTH_CLOSE_W, dt)
