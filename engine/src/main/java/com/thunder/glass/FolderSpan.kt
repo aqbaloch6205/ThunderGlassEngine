@@ -130,6 +130,15 @@ internal object FolderSpan {
                 break
             }
         }
+        // No free rectangle: take the plain apps that are in the way into the folder (fewest neighbours first)
+        var absorbed = false
+        if (chosen == null) {
+            val room = FolderFit.makeRoom(icon, holder, layout, wx, wy, cx, cy, countX, countY)
+            if (room != null && layout.call("isRegionVacant", room[0], room[1], wx, wy) == true) {
+                chosen = room
+                absorbed = true
+            }
+        }
         if (chosen == null) {
             layout.call("markCellsAsOccupiedForView", icon)
             // Tile is the default look of every folder: stay quiet instead of toasting on every bind
@@ -150,6 +159,7 @@ internal object FolderSpan {
         info.javaClass.findField("spanY")?.setInt(info, wy)
 
         layout.call("markCellsAsOccupiedForView", icon)
+        if (absorbed) FolderFit.autoName(icon, info)
         icon.requestLayout()
         holder.requestLayout()
         layout.requestLayout()

@@ -246,12 +246,7 @@ object GlassEngine {
                 width = size + ex
                 height = size + ey
                 left -= ex / 2f
-                r = when (homeMode) {
-                    FolderPrefs.MODE_BIG, FolderPrefs.MODE_TILE -> TILE_R_BIG * size
-                    FolderPrefs.MODE_COLUMN -> TILE_R_COLUMN * size
-                    else -> TILE_R_ROW * size // row: rounded square corners like Big / Column, not a full pill
-                }
-                r = minOf(r, minOf(width, height) * 0.5f)
+                r = folderRadius(homeMode, size, width, height)
             }
             radius = r
         } else {
@@ -263,6 +258,33 @@ object GlassEngine {
             radius = scaledRadius.toFloat()
         }
         drawFolderGlass(view, canvas, left, top, width, height, radius, clip)
+    }
+
+    /** Corner radius of the multi-cell folder shape (shared by the folder glass, the drop highlight). */
+    internal fun folderRadius(homeMode: Int, size: Float, width: Float, height: Float): Float {
+        val r = when (homeMode) {
+            FolderPrefs.MODE_BIG, FolderPrefs.MODE_TILE -> TILE_R_BIG * size
+            FolderPrefs.MODE_COLUMN -> TILE_R_COLUMN * size
+            else -> TILE_R_ROW * size // row: rounded square corners like Big / Column, not a full pill
+        }
+        return minOf(r, minOf(width, height) * 0.5f)
+    }
+
+    /** CellLayout.visualizeDropLocation (start): the dragged item, so the highlight can take a folder's shape. */
+    @JvmStatic
+    fun onDropVisualize(dragInfo: Any?) {
+        Guard.run(TAG, Unit) { DropOutline.onVisualize(dragInfo) }
+    }
+
+    /** CellLayout.visualizeGrid, instead of the stock rounded box. True = the folder-shaped highlight was drawn. */
+    @JvmStatic
+    fun drawDropOutline(layout: android.view.ViewGroup, canvas: Canvas, paint: android.graphics.Paint, lp: Any?): Boolean =
+        Guard.run(TAG, false) { DropOutline.draw(layout, canvas, paint, lp) }
+
+    /** FolderIcon.getWorkspaceVisualDragBounds (after getPreviewBounds): widens the drag picture to the whole shape. */
+    @JvmStatic
+    fun expandFolderDragBounds(view: View, bounds: android.graphics.Rect) {
+        Guard.run(TAG, Unit) { DropOutline.expandDragBounds(view, bounds) }
     }
 
     /** Extra width / height (px) of a multi-cell folder, read from the folder view and its FolderInfo. */
