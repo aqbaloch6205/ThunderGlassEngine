@@ -244,17 +244,20 @@ internal object DropOutline {
         val left = cell.exactCenterX() - w / 2f
         val top = cell.top + offY.toFloat()
         box.set(left, top, left + w, top + h)
-        val radius = GlassEngine.folderRadius(FolderPrefs.homeMode(dragId.toLong()), preview.toFloat(), w, h)
+        val mode = FolderPrefs.homeMode(dragId.toLong())
+        val radius = GlassEngine.folderRadius(mode, preview.toFloat(), w, h)
+        val radii = GlassEngine.folderRadii(mode, preview.toFloat(), w, h)
 
-        // soft fill + border, same colour as the stock outline
+        // soft fill + border, same colour as the stock outline (Orb is a circle, Leaf has its leaf corners)
         fill.style = Paint.Style.FILL
         fill.color = paint.color
         fill.alpha = (paint.alpha * 0.16f).toInt()
-        canvas.drawRoundRect(box, radius, radius, fill)
+        GlassEngine.drawShape(canvas, box, radius, radii, fill)
         val half = paint.strokeWidth / 2f
         box.inset(half, half)
         val r = (radius - half).coerceAtLeast(0f)
-        canvas.drawRoundRect(box, r, r, paint)
+        val ri = radii?.let { src -> FloatArray(8) { (src[it] - half).coerceAtLeast(0f) } }
+        GlassEngine.drawShape(canvas, box, r, ri, paint)
         return true
     }
 

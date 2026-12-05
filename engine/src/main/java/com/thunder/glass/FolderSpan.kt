@@ -25,14 +25,14 @@ internal object FolderSpan {
     // left / right edges line up with the Big folders and the grid). GlassEngine uses it to put the icons on the columns.
     const val ROW_EXTRA_W = BIG_EXTRA_W
 
-    fun wantX(mode: Int) = when (mode) {
-        FolderPrefs.MODE_ROW -> 3
-        FolderPrefs.MODE_BIG, FolderPrefs.MODE_TILE -> 2
+    fun wantX(mode: Int) = when {
+        mode == FolderPrefs.MODE_ROW -> 3
+        FolderPrefs.isSquareTile(mode) -> 2
         else -> 1
     }
 
-    fun wantY(mode: Int) = when (mode) {
-        FolderPrefs.MODE_COLUMN, FolderPrefs.MODE_BIG, FolderPrefs.MODE_TILE -> 2
+    fun wantY(mode: Int) = when {
+        mode == FolderPrefs.MODE_COLUMN || FolderPrefs.isSquareTile(mode) -> 2
         else -> 1
     }
 
@@ -63,7 +63,7 @@ internal object FolderSpan {
         // Row and Big tiles overhang their cells by the same amount, so their left / right edges line up with each other
         if (mode == FolderPrefs.MODE_ROW) return (base + step * ROW_EXTRA_W).toInt()
         // Tile (3x3 cells) gets the same side overhang as Big, so the edges line up
-        return if (mode == FolderPrefs.MODE_BIG || mode == FolderPrefs.MODE_TILE) (base + step * BIG_EXTRA_W).toInt() else base.toInt()
+        return if (FolderPrefs.isSquareTile(mode)) (base + step * BIG_EXTRA_W).toInt() else base.toInt()
     }
 
     /** Extra height (px) of the shape beyond one cell (same rule as [extraX]). */
@@ -84,7 +84,9 @@ internal object FolderSpan {
         // size on both axes, so equal extra = equal side). The folder name then sits right under the shape.
         // The 3x3 Tile is NOT clamped: it takes the full two rows, so its bottom edge lines up with the Column folders
         // (and the apps) next to it instead of ending ~25px higher. Its slot maths spreads the 3 rows over the taller shape.
-        return if (mode == FolderPrefs.MODE_BIG) minOf(base, extraX(v)) else base
+        // Orb / Leaf / Spotlight are square tiles too (the Orb must be a true circle)
+        return if (mode == FolderPrefs.MODE_BIG || mode == FolderPrefs.MODE_ORB || mode == FolderPrefs.MODE_LEAF ||
+            mode == FolderPrefs.MODE_SPOT) minOf(base, extraX(v)) else base
     }
 
     /** The folder name sits under the shape, not in the middle of it. */
@@ -97,9 +99,76 @@ internal object FolderSpan {
     /**
      * Resizes the folder's cell span to match its home mode and re-places it if needed.
      * Returns true when the span / position changed (the caller then saves [info] to the database).
+     * Auto folders first pick their real shape (see [pickAuto]), then follow the same path as a fixed shape.
      */
     fun apply(icon: View, info: Any): Boolean {
-        val mode = modeOf(info)
+        val id = info.field("id") as? Int
+        if (id != null && FolderPrefs.rawHomeMode(id.toLong()) == FolderPrefs.MODE_AUTO) {
+            val count = (info.call("getContents") as? List<*>)?.size ?: 0
+            val picked = pickAuto(icon, info, count)
+            FolderPrefs.setAutoHome(id.toLong(), picked)
+            val changed = applyShape(icon, info, picked, quiet = true)
+            // Big <-> Tile keep the same cells but not the same look: redraw
+            icon.invalidate()
+            return changed
+        }
+        return applyShape(icon, info, modeOf(info), quiet = modeOf(info) == FolderPrefs.MODE_BIG)
+    }
+
+    /**
+     * Auto: the best look for [count] apps ([FolderPrefs.autoHome]) if its cells are free. If not, a slimmer shape that
+     * IS free is preferred over moving anything (few apps: Column 1x2 then Row 3x1; more apps: Row then Column).
+     * Nothing free at all -> the best look, and the neighbours that are in the way go into the folder (FolderFit).
+     */
+    private fun pickAuto(icon: View, info: Any, count: Int): Int {
+        val best = FolderPrefs.autoHome(count)
+        if (fitsFree(icon, info, best)) return best
+        // few apps fit a slim shape well; many apps need the big one, so only slim-down when it holds them reasonably
+        val slim = if (count <= 3) intArrayOf(FolderPrefs.MODE_COLUMN, FolderPrefs.MODE_ROW)
+        else intArrayOf(FolderPrefs.MODE_ROW, FolderPrefs.MODE_COLUMN)
+        for (m in slim) if (fitsFree(icon, info, m)) return m
+        return best
+    }
+
+    /** True if the folder already has the cells of [mode], or a free rectangle of that size covers its old top-left cell. */
+    private fun fitsFree(icon: View, info: Any, mode: Int): Boolean {
+        val wx = wantX(mode)
+        val wy = wantY(mode)
+        val curX = info.field("spanX") as? Int ?: 1
+        val curY = info.field("spanY") as? Int ?: 1
+        if (curX == wx && curY == wy) return true
+        if ((info.field("container") as? Int) != CONTAINER_DESKTOP) return true
+        val holder = icon.parent as? ViewGroup ?: return true
+        val layout = holder.parent as? ViewGroup ?: return true
+        val lp = icon.layoutParams ?: return true
+        val cx = lp.call("getCellX") as? Int ?: return true
+        val cy = lp.call("getCellY") as? Int ?: return true
+        val countX = layout.call("getCountX") as? Int ?: return true
+        val countY = layout.call("getCountY") as? Int ?: return true
+        layout.call("markCellsAsUnoccupiedForView", icon)
+        val spot = try {
+            findFreeSpot(layout, wx, wy, cx, cy, countX, countY)
+        } finally {
+            layout.call("markCellsAsOccupiedForView", icon)
+        }
+        return spot != null
+    }
+
+    /** Free rectangle of wx x wy cells that covers (cx, cy), nearest to it. The folder's own cells must be marked free. */
+    private fun findFreeSpot(layout: ViewGroup, wx: Int, wy: Int, cx: Int, cy: Int, countX: Int, countY: Int): IntArray? {
+        val candidates = ArrayList<IntArray>()
+        for (dy in 0 until wy) for (dx in 0 until wx) candidates += intArrayOf(cx - dx, cy - dy)
+        candidates.sortBy { Math.abs(it[0] - cx) + Math.abs(it[1] - cy) }
+        for (c in candidates) {
+            val x = c[0]
+            val y = c[1]
+            if (x < 0 || y < 0 || x + wx > countX || y + wy > countY) continue
+            if (layout.call("isRegionVacant", x, y, wx, wy) == true) return c
+        }
+        return null
+    }
+
+    private fun applyShape(icon: View, info: Any, mode: Int, quiet: Boolean): Boolean {
         val wx = wantX(mode)
         val wy = wantY(mode)
         val curX = info.field("spanX") as? Int ?: 1
@@ -117,19 +186,7 @@ internal object FolderSpan {
 
         // free the old cells, then look for a free rectangle of the new size that still covers the old top-left cell
         layout.call("markCellsAsUnoccupiedForView", icon)
-        val candidates = ArrayList<IntArray>()
-        for (dy in 0 until wy) for (dx in 0 until wx) candidates += intArrayOf(cx - dx, cy - dy)
-        candidates.sortBy { Math.abs(it[0] - cx) + Math.abs(it[1] - cy) }
-        var chosen: IntArray? = null
-        for (c in candidates) {
-            val x = c[0]
-            val y = c[1]
-            if (x < 0 || y < 0 || x + wx > countX || y + wy > countY) continue
-            if (layout.call("isRegionVacant", x, y, wx, wy) == true) {
-                chosen = c
-                break
-            }
-        }
+        var chosen: IntArray? = findFreeSpot(layout, wx, wy, cx, cy, countX, countY)
         // No free rectangle: take the plain apps that are in the way into the folder (fewest neighbours first)
         var absorbed = false
         if (chosen == null) {
@@ -141,8 +198,7 @@ internal object FolderSpan {
         }
         if (chosen == null) {
             layout.call("markCellsAsOccupiedForView", icon)
-            // Tile is the default look of every folder: stay quiet instead of toasting on every bind
-            if (mode != FolderPrefs.MODE_BIG) try {
+            if (!quiet) try {
                 Toast.makeText(icon.context, "Not enough free space next to this folder", Toast.LENGTH_SHORT).show()
             } catch (_: Throwable) {
             }

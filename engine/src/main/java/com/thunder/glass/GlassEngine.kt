@@ -232,6 +232,7 @@ object GlassEngine {
         var width: Float
         var height: Float
         val radius: Float
+        var radii: FloatArray? = null
         if (style == 1) {
             val size = previewSize * scale
             val inset = (previewSize - size) / 2f
@@ -247,6 +248,7 @@ object GlassEngine {
                 height = size + ey
                 left -= ex / 2f
                 r = folderRadius(homeMode, size, width, height)
+                radii = folderRadii(homeMode, size, width, height)
             }
             radius = r
         } else {
@@ -257,17 +259,32 @@ object GlassEngine {
             height = size
             radius = scaledRadius.toFloat()
         }
-        drawFolderGlass(view, canvas, left, top, width, height, radius, clip)
+        drawFolderGlass(view, canvas, left, top, width, height, radius, clip, radii)
     }
 
     /** Corner radius of the multi-cell folder shape (shared by the folder glass, the drop highlight). */
     internal fun folderRadius(homeMode: Int, size: Float, width: Float, height: Float): Float {
         val r = when (homeMode) {
             FolderPrefs.MODE_BIG, FolderPrefs.MODE_TILE -> TILE_R_BIG * size
+            FolderPrefs.MODE_SPOT -> TILE_R_SPOT * size
+            FolderPrefs.MODE_ORB -> 0.5f * minOf(width, height) // full circle
+            FolderPrefs.MODE_LEAF -> TILE_R_LEAF_BIG * minOf(width, height)
             FolderPrefs.MODE_COLUMN -> TILE_R_COLUMN * size
             else -> TILE_R_ROW * size // row: rounded square corners like Big / Column, not a full pill
         }
         return minOf(r, minOf(width, height) * 0.5f)
+    }
+
+    /**
+     * Per-corner radii (8 values, x/y per corner: top-left, top-right, bottom-right, bottom-left) for shapes whose corners
+     * differ (Leaf). Null = all four corners use [folderRadius].
+     */
+    internal fun folderRadii(homeMode: Int, size: Float, width: Float, height: Float): FloatArray? {
+        if (homeMode != FolderPrefs.MODE_LEAF) return null
+        val m = minOf(width, height)
+        val big = TILE_R_LEAF_BIG * m
+        val small = TILE_R_LEAF_SMALL * m
+        return floatArrayOf(big, big, small, small, big, big, small, small)
     }
 
     /** CellLayout.visualizeDropLocation (start): the dragged item, so the highlight can take a folder's shape. */
@@ -365,7 +382,8 @@ object GlassEngine {
     fun previewSlots(mode: Int, count: Int): Int = when (mode) {
         FolderPrefs.MODE_COLUMN -> 3
         FolderPrefs.MODE_ROW -> if (count >= 4) 4 else 3
-        FolderPrefs.MODE_BIG -> 4
+        FolderPrefs.MODE_BIG, FolderPrefs.MODE_ORB, FolderPrefs.MODE_LEAF -> 4
+        FolderPrefs.MODE_SPOT -> 3
         else -> 9
     }
 
@@ -424,6 +442,10 @@ object GlassEngine {
         mode: Int, index: Int, numItems: Int,
         avail: Float, extraX: Float, extraY: Float, icon: Float, out: FloatArray
     ) {
+        if (mode == FolderPrefs.MODE_ORB || mode == FolderPrefs.MODE_LEAF || mode == FolderPrefs.MODE_SPOT) {
+            shapedSlot(mode, index, numItems, avail, extraX, extraY, icon, out)
+            return
+        }
         val cols = when (mode) { FolderPrefs.MODE_ROW -> if (numItems >= 4) 4 else 3; FolderPrefs.MODE_BIG -> 2; FolderPrefs.MODE_TILE -> 3; else -> 1 }
         val rows = when (mode) { FolderPrefs.MODE_COLUMN, FolderPrefs.MODE_TILE -> 3; FolderPrefs.MODE_BIG -> 2; else -> 1 }
         val slots = cols * rows
@@ -505,6 +527,84 @@ object GlassEngine {
         out[2] = if (icon > 0f) size / icon * k else 1f
     }
 
+    /**
+     * Slots of the new square-tile looks. Positions are fractions of the tile side (the tile is square), icon sizes too:
+     *  - Orb  : 2x2 icons, kept small so the corners stay inside the circle
+     *  - Leaf : 2x2 icons, a bit bigger margin around them for the two big leaf corners
+     *  - Spot : one big icon on the left, two smaller on the right (a lone icon is centred, two icons are centred in height)
+     * With more apps than slots the last slot holds a 2x2 block of small icons, like the other shapes.
+     */
+    private fun shapedSlot(
+        mode: Int, index: Int, numItems: Int,
+        avail: Float, extraX: Float, extraY: Float, icon: Float, out: FloatArray
+    ) {
+        val tileW = avail + extraX
+        val tileH = avail + extraY
+        val ref = minOf(tileW, tileH)
+        val slots = if (mode == FolderPrefs.MODE_SPOT) 3 else 4
+        var slot = index
+        var mini = -1
+        if (numItems > slots && index >= slots - 1) {
+            slot = slots - 1
+            mini = (index - (slots - 1)).coerceIn(0, 3)
+        }
+        var u: Float
+        var v: Float
+        val c: Float
+        when (mode) {
+            FolderPrefs.MODE_SPOT -> when (slot) {
+                0 -> {
+                    u = if (numItems <= 1) 0.5f else 0.32f
+                    v = 0.5f
+                    c = (if (numItems <= 1) SPOT_BIG_ALONE else SPOT_BIG) * ref
+                }
+                else -> {
+                    u = 0.76f
+                    v = if (numItems <= 2) 0.5f else if (slot == 1) 0.325f else 0.675f
+                    c = SPOT_SMALL * ref
+                }
+            }
+            FolderPrefs.MODE_ORB -> {
+                val off = (ORB_ICON + ORB_GAP) / 2f
+                u = 0.5f + (if (slot % 2 == 0) -off else off)
+                v = 0.5f + (if (slot / 2 == 0) -off else off)
+                c = ORB_ICON * ref
+            }
+            else -> {
+                val off = (LEAF_ICON + LEAF_GAP) / 2f
+                u = 0.5f + (if (slot % 2 == 0) -off else off)
+                v = 0.5f + (if (slot / 2 == 0) -off else off)
+                c = LEAF_ICON * ref
+            }
+        }
+        val cx = -extraX / 2f + tileW / 2f + (u - 0.5f) * ref
+        val cy = tileH / 2f + (v - 0.5f) * ref
+        var x = cx - c / 2f
+        var y = cy - c / 2f
+        var size = c
+        if (mini >= 0) {
+            x += (mini % 2) * 0.54f * c
+            y += (mini / 2) * 0.54f * c
+            size = 0.46f * c
+        }
+        // same render-size correction as the Big folder (see folderSlot)
+        val k = 1f / BIG_RENDER_FACTOR
+        x -= size * (k - 1f) / 2f
+        y -= size * (k - 1f) / 2f
+        out[0] = x
+        out[1] = y
+        out[2] = if (icon > 0f) size / icon * k else 1f
+    }
+
+    // new looks: icon size / gap as fractions of the tile side
+    private const val ORB_ICON = 0.29f
+    private const val ORB_GAP = 0.04f
+    private const val LEAF_ICON = 0.31f
+    private const val LEAF_GAP = 0.06f
+    private const val SPOT_BIG = 0.46f
+    private const val SPOT_BIG_ALONE = 0.50f
+    private const val SPOT_SMALL = 0.30f
+
     // tile look constants (taken from the old folder_tile_fix FolderIcon)
     private const val TILE_PAD = 0.07f
     // visible icon size / asked icon size in the Row folder (measured: 130px drawn for 145px asked)
@@ -535,6 +635,11 @@ object GlassEngine {
     private const val TILE_GAP_COLUMN = 1.25f
     private const val TILE_GAP_ROW = 1.40f
     private const val TILE_R_BIG = 0.35f
+    // Spotlight: a bit squarer than Big so the big icon on the left sits well inside the corners
+    private const val TILE_R_SPOT = 0.30f
+    // Leaf: two opposite corners are big (top-left, bottom-right), the other two small; x the smaller tile side
+    private const val TILE_R_LEAF_BIG = 0.42f
+    private const val TILE_R_LEAF_SMALL = 0.13f
     private const val TILE_R_COLUMN = 0.38f
     // Row (3x1) folder corner radius; 0.38 = same as Column. Bigger = rounder, 0.5+ becomes a full pill again
     private const val TILE_R_ROW = 0.38f
@@ -547,31 +652,55 @@ object GlassEngine {
     fun drawFolderPanel(view: View, canvas: Canvas): Boolean = Guard.run(TAG, false) {
         init(view)
         if (!GlassConfig.active(PrefKeys.FOLDER)) return@run false
-        val radius = (view.background as? GradientDrawable)?.cornerRadius
+        var radius = (view.background as? GradientDrawable)?.cornerRadius
             ?: (28f * view.resources.displayMetrics.density)
+        // Round open look: a much rounder panel, scaled with the panel but never a full circle (the corner icons must fit)
+        val id = view.field("mInfo").field("id") as? Int
+        if (id != null && FolderPrefs.sizeMode(id.toLong()) == FolderPrefs.OPEN_ROUND) {
+            val density = view.resources.displayMetrics.density
+            val side = minOf(view.width, view.height).toFloat()
+            radius = maxOf(radius, (side * OPEN_ROUND_R).coerceIn(40f * density, 72f * density))
+        }
         drawFolderGlass(view, canvas, 0f, 0f, view.width.toFloat(), view.height.toFloat(), radius, null)
     }
+
+    // Round open folder: corner radius as a fraction of the panel's smaller side
+    private const val OPEN_ROUND_R = 0.20f
 
     private val flatFill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     private val flatRim = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     private val flatBox = android.graphics.RectF()
 
+    private val flatPath = android.graphics.Path()
+
     private fun drawFlatShape(
         view: View, canvas: Canvas, left: Float, top: Float, width: Float, height: Float,
-        radius: Float, night: Boolean, veil: Int
+        radius: Float, night: Boolean, veil: Int, radii: FloatArray? = null
     ) {
         val density = view.resources.displayMetrics.density
         flatBox.set(left, top, left + width, top + height)
         flatFill.style = android.graphics.Paint.Style.FILL
         flatFill.color = if (night) Color.argb(maxOf(veil, 110), 40, 42, 52) else Color.argb(maxOf(veil, 96), 255, 255, 255)
-        canvas.drawRoundRect(flatBox, radius, radius, flatFill)
+        drawShape(canvas, flatBox, radius, radii, flatFill)
         val half = density * 0.75f
         flatBox.inset(half, half)
         flatRim.style = android.graphics.Paint.Style.STROKE
         flatRim.strokeWidth = half * 2f
         flatRim.color = Color.argb(if (night) 70 else 150, 255, 255, 255)
         val r = (radius - half).coerceAtLeast(0f)
-        canvas.drawRoundRect(flatBox, r, r, flatRim)
+        val ri = radii?.let { src -> FloatArray(8) { (src[it] - half).coerceAtLeast(0f) } }
+        drawShape(canvas, flatBox, r, ri, flatRim)
+    }
+
+    /** A rounded box: one radius, or [radii] (8 values) when the corners differ. */
+    internal fun drawShape(canvas: Canvas, box: android.graphics.RectF, radius: Float, radii: FloatArray?, paint: android.graphics.Paint) {
+        if (radii == null) {
+            canvas.drawRoundRect(box, radius, radius, paint)
+            return
+        }
+        flatPath.rewind()
+        flatPath.addRoundRect(box, radii, android.graphics.Path.Direction.CW)
+        canvas.drawPath(flatPath, paint)
     }
 
     /**
@@ -609,14 +738,15 @@ object GlassEngine {
         width: Float,
         height: Float,
         radius: Float,
-        clip: Path?
+        clip: Path?,
+        cornerRadii: FloatArray? = null
     ): Boolean {
         val s = GlassConfig.surface(PrefKeys.FOLDER)
         val night = (view.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val veil = (GlassConfig.tint(PrefKeys.FOLDER_TINT) * 255f).toInt().coerceIn(0, 255)
         val tint = if (night) Color.argb(veil, 18, 18, 22) else Color.argb(veil, 255, 255, 255)
-        val radii = FloatArray(8) { radius }
+        val radii = cornerRadii ?: FloatArray(8) { radius }
         val saved = if (clip != null) canvas.save() else -1
         if (clip != null) canvas.clipPath(clip)
         try {
@@ -628,7 +758,7 @@ object GlassEngine {
             if (drawn) return true
             // Glass cannot draw here (the drag picture is a plain bitmap): paint the SAME full shape flat, so the stock
             // small square never shows through.
-            drawFlatShape(view, canvas, left, top, width, height, radius, night, veil)
+            drawFlatShape(view, canvas, left, top, width, height, radius, night, veil, cornerRadii)
             return true
         } finally {
             if (saved >= 0) canvas.restoreToCount(saved)
@@ -657,11 +787,11 @@ object GlassEngine {
     @JvmStatic
     fun folderEditedName(): String? = lastEditedName
 
-    /** OPEN folder: 0 = grid (stock layout), 1 = row (one row per page), 2 = column (one column per page). */
+    /** OPEN folder: 0 grid 3x3, 1 row, 2 column, 3 big 2x2, 5 auto (up to the launcher max), 6 wide 4x2, 7 round (3x3, soft panel). Read by FolderGridOrganizer.smali. */
     @JvmStatic
     fun folderSizeMode(folderId: Long): Int = Guard.run(TAG, 0) { FolderPrefs.sizeMode(folderId) }
 
-    /** HOME SCREEN folder icon: 4 = 3x3-icon tile (2x2 cells), 1 = row (3x1 cells), 2 = column (1x2 cells), 3 = big (2x2 cells). */
+    /** HOME SCREEN folder icon (always a real shape; Auto gives the one it picked): 4 = 3x3 tile, 1 = row, 2 = column, 3 = big, 5 = orb, 6 = leaf, 7 = spotlight. */
     @JvmStatic
     fun folderHomeMode(folderId: Long): Int = Guard.run(TAG, FolderPrefs.MODE_BIG) { FolderPrefs.homeMode(folderId) }
 
