@@ -53,6 +53,7 @@ Example: `settings put system thunder_glass_tile_tint 40`. Default for `enabled`
 | app open/close remote animation start (`RemoteAnimationRunner.onAnimationStart`, apps array) (after) | `onAppAnimationTargets(apps)` (animating apps, open and close, are kept out of the glass backdrop) |
 | shell transition start (`TransitionInfo`) (after) | `onTransitionChanges(info.getChanges())` (same, for shell transitions) |
 | that animation's finish / cancel (`finishCallback`, `onAnimationCancelled`) | `onAppAnimationFinished()` (auto-expires after 4 s if never called; switch `exclude_app_close`). Recents / swipe-up: `RemoteAnimationTargets.<init>` or `RecentsAnimationCallbacks.onAnimationStart` -> `onAppAnimationTargets(apps)`, `onAnimationFinished/Canceled` -> `onAppAnimationFinished()` |
+| `Workspace.onScrollChanged` (at the end, before `return-void`) | `onWorkspaceScrolled(this)` (home screen page transition) |
 | `AuthRippleView.onDraw`, `LightRevealScrim.onDraw` | `if (mutesStockRipple()) return` |
 | `WiredChargingRippleController.startRipple` | `if (onWiredChargingRipple(this)) return` |
 | `WirelessChargingLayout.onLayout` (after) | `onWirelessChargingLayout(this)` |
@@ -104,3 +105,9 @@ Edit bar: Pages, Wallpaper, Widgets, Home settings. "Pages" turns the same bar i
 default page, x = remove page, "Add page" card); Back / tap outside / starting a drag returns to the buttons. Removing a page
 removes its items from Home (apps stay in the drawer). The default page is saved in the launcher's own prefs and used by the
 `onHomeIntent` hook. The uninstall screen no longer closes edit mode.
+
+## Home screen page transition
+Edit bar -> **Transition** opens a sheet with a live preview of every style; tap = pick, the home screen turns one page and back as a demo.
+Stored in the launcher's own prefs (`thunder_glass_transition`, key `style`): 0 Slide (stock, default), 1 Cube, 2 Flip, 3 Stack,
+4 Zoom, 5 Coverflow, 6 Accordion, 7 Stagger. Code: `WorkspaceFx.kt` (maths + hook), `TransitionPicker.kt` (sheet). Needs the one smali hook above
+(`smali/com/android/launcher3/Workspace.smali`).

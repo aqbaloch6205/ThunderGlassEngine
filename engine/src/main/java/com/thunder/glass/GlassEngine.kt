@@ -882,6 +882,10 @@ object GlassEngine {
     @JvmStatic
     fun isHomeEditBarShown(): Boolean = Guard.run(TAG, false) { HomeEditBar.isShown() }
 
+    /** Workspace.onScrollChanged (end, smali): page transition style (see [WorkspaceFx]). */
+    @JvmStatic
+    fun onWorkspaceScrolled(workspace: android.view.View) = Guard.run(TAG, Unit) { WorkspaceFx.onScroll(workspace) }
+
     /** Workspace.moveToDefaultScreen (smali): index of the page chosen with "Default page" (0 when none / gone). */
     @JvmStatic
     fun defaultPageIndex(workspace: android.view.View): Int = Guard.run(TAG, 0) { HomeEditBar.defaultPageIndexOf(workspace) }

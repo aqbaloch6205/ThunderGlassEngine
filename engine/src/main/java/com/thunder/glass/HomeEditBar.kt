@@ -385,6 +385,7 @@ internal class HomeEditBar private constructor(
 
     private fun items(): List<Item> = listOf(
         Item(KIND_PAGES, "Pages"),
+        Item(KIND_TRANSITION, "Transition"),
         Item(KIND_WALLPAPER, launcherString("styles_wallpaper_button_text", "Wallpaper & style")),
         Item(KIND_WIDGETS, launcherString("widget_button_text", "Widgets")),
         Item(KIND_SETTINGS, launcherString("settings_button_text", "Home settings"))
@@ -866,6 +867,8 @@ internal class HomeEditBar private constructor(
         dropBar = null
         removePageHighlight()
         EditConfirmDialog.dismissCurrent(false)
+        TransitionPicker.dismissCurrent(false)
+        WorkspaceFx.paused = false
         badges.forEach { (v, d) -> try { v.overlay.remove(d) } catch (_: Throwable) { } }
         badges.clear()
         badgeDown = null
@@ -894,6 +897,10 @@ internal class HomeEditBar private constructor(
         }
         when (kind) {
             KIND_PAGES -> { showPages(); return }
+            KIND_TRANSITION -> {
+                if (!TransitionPicker.show(activity)) Toast.makeText(activity, "Not available", Toast.LENGTH_SHORT).show()
+                return
+            }
         }
         val ok = when (kind) {
             KIND_WALLPAPER -> openWallpaper()
@@ -1091,7 +1098,7 @@ internal class HomeEditBar private constructor(
     private inner class Watcher(private val base: Window.Callback) : Window.Callback by base {
 
         override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
-            if (event != null && !EditConfirmDialog.isShowing()) {
+            if (event != null && !EditConfirmDialog.isShowing() && !TransitionPicker.isShowing()) {
                 if (Guard.run(TAG, false) { handleBadgeTouch(event) }) return true
                 Guard.run(TAG, Unit) { track(event) }
             }
@@ -1101,7 +1108,8 @@ internal class HomeEditBar private constructor(
         override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
             if (event != null && !closing && event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) {
-                    if (EditConfirmDialog.isShowing()) EditConfirmDialog.dismissCurrent(true) else onBack()
+                    if (TransitionPicker.isShowing()) TransitionPicker.dismissCurrent(true)
+                    else if (EditConfirmDialog.isShowing()) EditConfirmDialog.dismissCurrent(true) else onBack()
                 }
                 return true
             }
@@ -2018,6 +2026,7 @@ internal class HomeEditBar private constructor(
         val ws = workspace ?: return
         busy = true
         removing = true
+        WorkspaceFx.paused = true // the page transition must not fight the glide below
         // the launcher strips EVERY empty page after a removal; for the next moments only this one may go (see canStrip)
         holdStrip(screenId)
         items.forEach { it.animate().cancel(); it.animate().scaleX(0.1f).scaleY(0.1f).alpha(0f).setDuration(190).start() }
@@ -2039,6 +2048,7 @@ internal class HomeEditBar private constructor(
                 handler.postDelayed({
                     busy = false
                     removing = false
+                    WorkspaceFx.paused = false
                     refreshBadges()
                     // if the launcher kept the page after all, it must not stay shrunk / transparent
                     pageView?.let {
@@ -3047,6 +3057,21 @@ internal class HomeEditBar private constructor(
                     rect.set(3.6f, 7.4f, 15.6f, 20.6f)
                     canvas.drawRoundRect(rect, 2.6f, 2.6f, stroke)
                 }
+                KIND_TRANSITION -> {
+                    // a page in the middle, the next pages turning away on both sides
+                    rect.set(7.6f, 4.4f, 16.4f, 19.6f)
+                    canvas.drawRoundRect(rect, 2.6f, 2.6f, stroke)
+                    path.reset()
+                    path.moveTo(4.6f, 8.2f)
+                    path.lineTo(4.6f, 15.8f)
+                    path.moveTo(2.4f, 9.8f)
+                    path.lineTo(2.4f, 14.2f)
+                    path.moveTo(19.4f, 8.2f)
+                    path.lineTo(19.4f, 15.8f)
+                    path.moveTo(21.6f, 9.8f)
+                    path.lineTo(21.6f, 14.2f)
+                    canvas.drawPath(path, stroke)
+                }
                 KIND_CLOSE -> {
                     canvas.drawLine(6.2f, 6.2f, 17.8f, 17.8f, stroke)
                     canvas.drawLine(17.8f, 6.2f, 6.2f, 17.8f, stroke)
@@ -3116,6 +3141,7 @@ internal class HomeEditBar private constructor(
         private const val KIND_CLOSE = 4
         private const val KIND_DEFAULT = 5
         private const val KIND_PLUS = 6
+        private const val KIND_TRANSITION = 7
 
         private val BLUE = Color.rgb(66, 133, 244)
         private val BLUE_TEXT = Color.rgb(138, 180, 255)
