@@ -1316,6 +1316,7 @@ internal class HomeEditBar private constructor(
             }
             // fling / drag: once the strip stops, it settles on a card (step by step, like a ladder)
             setOnScrollChangeListener { _, _, _, _, _ ->
+                updateCoverflow()
                 if (pagesMode && !reordering && !stripFinger) {
                     handler.removeCallbacks(stripSnap)
                     handler.postDelayed(stripSnap, 110L)
@@ -1505,8 +1506,13 @@ internal class HomeEditBar private constructor(
             holder.addView(pageCard(i, page, i == def, thumbW, thumbH), cardParams(thumbW))
         }
         holder.addView(addCard(thumbW, thumbH), cardParams(thumbW))
+        // room on both sides: the first and the last card can be centred just like the others
+        val sheetW = panel?.width?.takeIf { it > 0 } ?: (screenWpx - dpi(20f))
+        val side = ((sheetW - thumbW) / 2 - dpi(7f)).coerceAtLeast(dpi(8f))
+        holder.setPadding(side, 0, side, 0)
         selected = -1
         syncSelection()
+        panel?.post { updateCoverflow() }
     }
 
     private fun cardParams(w: Int) = LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -1644,12 +1650,9 @@ internal class HomeEditBar private constructor(
             it.label.setTextColor(if (on) BLUE_TEXT else Color.WHITE)
             it.label.typeface = if (on) android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
             else android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            val sc = if (on) 1f else CARD_IDLE_SCALE
-            it.top.animate().cancel()
-            if (animate) it.top.animate().scaleX(sc).scaleY(sc).setDuration(360).setInterpolator(IOS).start()
-            else { it.top.scaleX = sc; it.top.scaleY = sc }
         }
         centerOn(cur, animate)
+        panel?.post { updateCoverflow() }
     }
 
     private var scrollAnim: ValueAnimator? = null
@@ -1669,7 +1672,46 @@ internal class HomeEditBar private constructor(
             val d = abs(holder.left + c.left + c.width / 2 - mid)
             if (d < bestD) { bestD = d; best = i }
         }
-        if (best >= 0) centerOn(best, true)
+        if (best >= 0) {
+            centerOn(best, true)
+            // the card in the middle IS the page on screen: the home screen follows it
+            if (best < pageViews().size && best != pageIndex()) goToPage(best)
+        }
+    }
+
+    /**
+     * Cover-flow: the card in the middle of the sheet is full size, the ones to its left and right get smaller the further
+     * they are (all standing on the same baseline, like steps). Runs on every scroll frame, so the size changes smoothly
+     * while the strip glides to the next card.
+     */
+    private fun updateCoverflow() {
+        val sv = panel ?: return
+        val holder = panelRow ?: return
+        if (sv.width <= 0 || cards.isEmpty()) return
+        val mid = sv.width / 2f
+        val slot = (cards.first().root.width + dpi(14f)).toFloat().coerceAtLeast(1f)
+        for (c in cards) {
+            val view = c.root
+            val cx = holder.left + view.left + view.width / 2f - sv.scrollX
+            val d = (abs(cx - mid) / slot).coerceIn(0f, 1.6f)
+            val k = if (d >= 1f) 1f else d * d * (3f - 2f * d) // smoothstep: eases in and out around the middle
+            val sc = 1f - (1f - COVER_MIN) * k - (if (d > 1f) (d - 1f) * 0.08f else 0f)
+            c.top.scaleX = sc
+            c.top.scaleY = sc
+            c.label.alpha = 1f - 0.45f * k
+        }
+        // the dashed "Add page" card follows the same rule
+        val add = holder.getChildAt(holder.childCount - 1)
+        if (add != null && cards.none { it.root === add }) {
+            val cx = holder.left + add.left + add.width / 2f - sv.scrollX
+            val d = (abs(cx - mid) / slot).coerceIn(0f, 1.6f)
+            val k = if (d >= 1f) 1f else d * d * (3f - 2f * d)
+            add.pivotX = add.width / 2f
+            add.pivotY = add.height.toFloat()
+            val sc = 1f - (1f - COVER_MIN) * k
+            add.scaleX = sc
+            add.scaleY = sc
+        }
     }
 
     /** Strip glides so the card is centred (iOS curve; a finger on the strip stops it). */
@@ -2919,7 +2961,7 @@ internal class HomeEditBar private constructor(
         private const val PAGES_TOP = 12f // dp: free room between the status bar and the home-screen card
         private const val PAGES_MAX = 0.86f // biggest size of the home-screen card
         private const val REORDER_HOLD_MS = 340L // hold a page card this long to lift it
-        private const val CARD_IDLE_SCALE = 0.93f
+        private const val COVER_MIN = 0.78f // size of a card one step away from the middle (the middle one is 1)
         private const val SHAKE_G = 2.5f // force (in g) that counts as one shake hit
         private const val SHAKE_HITS = 3 // hits within a second = a shake
         private const val BTN_DP = 30f // home / close discs inside the capsule above a page card
@@ -3015,6 +3057,7 @@ internal class HomeEditBar private constructor(
             var ctx: Context? = ws.context
             while (ctx is android.content.ContextWrapper && ctx !is Activity) ctx = ctx.baseContext
             val activity = ctx as? Activity ?: return
+            installHomeGestureWatcher(activity, ws)
             if (returnHooked.put(activity, true) != null) return
             var away = false
             var skip = false
@@ -3058,6 +3101,65 @@ internal class HomeEditBar private constructor(
                     }
                 }
             })
+        }
+
+        private val gestureHooked = java.util.WeakHashMap<Activity, Boolean>()
+
+        /**
+         * Swipe-up Home on the launcher itself (Hint -> Normal): the launcher only calls its own "go to default page" for
+         * some presses, so from some pages nothing moved. This watches the state changes and always brings the chosen
+         * default page up, from ANY page (the same as an OEM launcher does).
+         */
+        private fun installHomeGestureWatcher(activity: Activity, ws: View) {
+            if (gestureHooked.put(activity, true) != null) return
+            try {
+                val sm = activity.call("getStateManager") ?: return
+                val iface = Class.forName("com.android.launcher3.statemanager.StateManager\$StateListener", false, activity.classLoader)
+                var sawHint = false
+                val proxy = java.lang.reflect.Proxy.newProxyInstance(activity.classLoader, arrayOf(iface)) { self, m, args ->
+                    when (m.name) {
+                        "equals" -> return@newProxyInstance self === args?.firstOrNull()
+                        "hashCode" -> return@newProxyInstance System.identityHashCode(self)
+                        "toString" -> return@newProxyInstance "ThunderHomeGestureWatcher"
+                    }
+                    if (m.name == "onStateTransitionStart" || m.name == "onStateTransitionComplete") {
+                        val name = args?.firstOrNull()?.toString() ?: ""
+                        if (name.equals("Hint", true)) {
+                            sawHint = true
+                        } else if (name.equals("Normal", true) && sawHint && m.name == "onStateTransitionStart") {
+                            sawHint = false
+                            for (d in longArrayOf(0L, 140L, 420L, 900L)) ws.postDelayed({
+                                Guard.run(TAG, Unit) { enforceDefaultAfterGesture(ws, d) }
+                            }, d)
+                        }
+                    }
+                    null
+                }
+                sm.call("addStateListener", proxy)
+                GlassLog.i("default page: home gesture watcher installed")
+            } catch (t: Throwable) {
+                gestureHooked.remove(activity)
+                GlassLog.e("default page: home gesture watcher failed", t)
+            }
+        }
+
+        private fun enforceDefaultAfterGesture(ws: View, step: Long) {
+            if (isShown()) return
+            var ctx: Context? = ws.context
+            while (ctx is android.content.ContextWrapper && ctx !is Activity) ctx = ctx.baseContext
+            val activity = ctx as? Activity ?: return
+            if (defaultScreenId(activity) < 0) return
+            if (ws.call("workspaceInModalState") == true) return
+            val idx = defaultPageIndexOf(ws)
+            val next = (ws.call("getNextPage") as? Int) ?: return
+            val cur = (ws.call("getCurrentPage") as? Int) ?: next
+            GlassLog.i("default page: gesture home step=$step now=$cur next=$next target=$idx")
+            if (next == idx && cur == idx) return
+            if (next != idx) {
+                if (step < 420L) goToPageSure(ws, idx) else ws.call("setCurrentPage", idx)
+            } else if (step >= 900L && cur != idx) {
+                ws.call("setCurrentPage", idx) // last resort: no animation, but we ARE on the default page
+            }
         }
 
         private fun openDefaultNow(ws: View) {
