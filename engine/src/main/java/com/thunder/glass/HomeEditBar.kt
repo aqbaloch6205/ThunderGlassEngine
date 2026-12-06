@@ -1300,8 +1300,31 @@ internal class HomeEditBar private constructor(
             }
             setPadding(0, dpi(16f), 0, dpi(14f))
             setOnTouchListener { _, ev ->
-                if (ev.actionMasked == MotionEvent.ACTION_DOWN) scrollAnim?.cancel()
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        scrollAnim?.cancel()
+                        stripFinger = true
+                        handler.removeCallbacks(stripSnap)
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        stripFinger = false
+                        handler.removeCallbacks(stripSnap)
+                        handler.postDelayed(stripSnap, 120L)
+                    }
+                }
                 false
+            }
+            // fling / drag: once the strip stops, it settles on a card (step by step, like a ladder)
+            setOnScrollChangeListener { _, _, _, _, _ ->
+                if (pagesMode && !reordering && !stripFinger) {
+                    handler.removeCallbacks(stripSnap)
+                    handler.postDelayed(stripSnap, 110L)
+                }
+            }
+            // The cards must never be drawn outside the glass sheet. clipChildren only clips a child to ITS OWN bounds,
+            // so the sheet itself is clipped to its bounds here (clipBounds works on the view and everything inside it).
+            addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
+                v.clipBounds = android.graphics.Rect(0, 0, r - l, b - t)
             }
         }
         val holder = LinearLayout(activity).apply {
@@ -1630,6 +1653,24 @@ internal class HomeEditBar private constructor(
     }
 
     private var scrollAnim: ValueAnimator? = null
+    private var stripFinger = false
+    private val stripSnap = Runnable { Guard.run(TAG, Unit) { snapStripToCard() } }
+
+    /** Strip stopped between two cards: glide so the nearest card sits in the middle (one clean step, nothing half cut). */
+    private fun snapStripToCard() {
+        val sv = panel ?: return
+        val holder = panelRow ?: return
+        if (!pagesMode || closing || reordering || stripFinger || scrollAnim?.isRunning == true) return
+        val mid = sv.scrollX + sv.width / 2
+        var best = -1
+        var bestD = Int.MAX_VALUE
+        for (i in 0 until holder.childCount) {
+            val c = holder.getChildAt(i) ?: continue
+            val d = abs(holder.left + c.left + c.width / 2 - mid)
+            if (d < bestD) { bestD = d; best = i }
+        }
+        if (best >= 0) centerOn(best, true)
+    }
 
     /** Strip glides so the card is centred (iOS curve; a finger on the strip stops it). */
     private fun centerOn(index: Int, animate: Boolean) {
@@ -3055,6 +3096,7 @@ internal class HomeEditBar private constructor(
          * on to the chosen default page (same "already on home" test as the launcher's own onNewIntent).
          */
         fun moveToDefaultPage(activity: Activity, intent: Intent?) {
+            GlassLog.i("default page: onNewIntent action=${intent?.action} focus=${activity.hasWindowFocus()}")
             if (intent == null || Intent.ACTION_MAIN != intent.action) return
             GlassLog.i("default page: MAIN intent seen")
             val broughtToFront = (intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT) == Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT
@@ -3096,6 +3138,7 @@ internal class HomeEditBar private constructor(
             val id = ws.context.getSharedPreferences(PAGE_PREFS, Context.MODE_PRIVATE).getInt(KEY_DEFAULT_SCREEN, -1)
             if (id < 0) return 0
             val idx = (ws.call("getPageIndexForScreenId", id) as? Int) ?: -1
+            GlassLog.i("default page: default screen id=$id -> index=$idx, now on ${(ws.call("getNextPage") as? Int)}")
             return if (idx >= 0) idx else 0
         }
 
