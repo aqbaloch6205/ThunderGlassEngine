@@ -111,3 +111,8 @@ Edit bar -> **Transition** opens a sheet with a live preview of every style; tap
 Stored in the launcher's own prefs (`thunder_glass_transition`, key `style`): 0 Slide (stock), 1 Cube, 2 Flip, 3 Fan,
 4 Swing, 5 Portal, 6 Door, 7 Cascade, 8 Dynamic (random style on every page change), 9 Jelly, 10 Vortex, 11 Elevator, 12 Glide (iOS-like), 13 Genie (default), 14 Flap, 15 Topple, 16 Seesaw, 17 Carousel. No style ever draws two pages' icons on top of each other. Code: `WorkspaceFx.kt` (maths + hook), `TransitionPicker.kt` (sheet). Needs the one smali hook above
 (`smali/com/android/launcher3/Workspace.smali`).
+
+## Performance
+- `BackdropCapture` polls every 100 ms (not every frame) while no glass view is on screen.
+- `JankMonitor` (debug): `adb shell setprop debug.thunder.jank 1`, reopen the launcher, swipe; then `adb logcat -s ThunderGlass | grep jank`.
+  Prints janky frames / total, worst frame and the layout / draw / sync / gpu split every 120 frames.

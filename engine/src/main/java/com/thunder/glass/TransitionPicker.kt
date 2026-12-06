@@ -301,6 +301,7 @@ internal class TransitionPicker private constructor(private val activity: Activi
         private val pages = Array(3) { MiniPage(it) }
         private val p = WorkspaceFx.P()
         private var phase = -1
+        private val visRect = android.graphics.Rect()
         private var dynStyle = WorkspaceFx.CUBE
 
         init {
@@ -332,6 +333,8 @@ internal class TransitionPicker private constructor(private val activity: Activi
             val w = width.toFloat()
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
+            // tiles that are scrolled out of the sheet don't animate (saves the main thread and the battery)
+            if (!isShown || !getLocalVisibleRect(visRect)) return
             // 0..0.15 rest, 0.15..0.45 forward, 0.45..0.6 rest, 0.6..0.9 back, 0.9..1 rest
             val pos: Float
             val forward: Boolean

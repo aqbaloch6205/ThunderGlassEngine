@@ -25,6 +25,9 @@ object BackdropCapture {
     private const val MAX_SCALE = 0.75f
     private const val CAPTURE_TIMEOUT_MS = 1000L
 
+    /** Poll interval while no glass is on screen (instead of waking up every frame to find nothing to capture). */
+    private const val IDLE_POLL_MS = 100L
+
     private val clients: MutableSet<BackdropClient> = Collections.newSetFromMap(WeakHashMap())
     private val mainHandler = Handler(Looper.getMainLooper())
     private val inFlight = AtomicBoolean(false)
@@ -101,7 +104,7 @@ object BackdropCapture {
             ScreenCaptureBridge.reset()
             inFlight.set(false)
         }
-        if (!inFlight.get()) captureFor(snapshot)
+        if (!inFlight.get() && !captureFor(snapshot)) return IDLE_POLL_MS
         return (frameIntervalMs - (SystemClock.uptimeMillis() - startedAt)).coerceAtLeast(1L)
     }
 
@@ -131,7 +134,8 @@ object BackdropCapture {
         }
     }
 
-    private fun captureFor(snapshot: List<BackdropClient>) {
+    /** @return false when no client is on screen (nothing was captured). */
+    private fun captureFor(snapshot: List<BackdropClient>): Boolean {
         val crop = Rect()
         val exclude = LinkedHashSet<SurfaceControl>()
         var displayId = 0
@@ -167,7 +171,7 @@ object BackdropCapture {
         if (refreshRate > 0f) {
             frameIntervalMs = (1000f / refreshRate).toLong().coerceAtLeast(MIN_FRAME_INTERVAL_MS)
         }
-        if (crop.isEmpty) return
+        if (crop.isEmpty) return false
         // A big blur needs real pixels around the glass; with a fixed margin the blur reaches the crop edge
         // and CLAMPs, so a larger radius would stop looking blurrier. Grow the margin with the blur.
         val margin = maxOf(CAPTURE_MARGIN, (blurRadius * 2f).toInt()).coerceAtMost(MAX_CAPTURE_MARGIN)
@@ -217,5 +221,6 @@ object BackdropCapture {
             if (latestCapture.getAndSet(pending) == null) worker.post(::safeProcessLatest)
         }
         if (!started) inFlight.set(false)
+        return true
     }
 }

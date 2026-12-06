@@ -298,6 +298,8 @@ internal object WorkspaceFx {
     // page -> its own translationY before we touched it
     private val touched = WeakHashMap<View, Float>()
     private val touchedKids = WeakHashMap<View, Boolean>()
+    // pages we put on a hardware layer ourselves (only while they are moving; the launcher's own layers are left alone)
+    private val layered = WeakHashMap<View, Boolean>()
     private val tmp = P()
     private val kidOut = FloatArray(3)
 
@@ -305,6 +307,11 @@ internal object WorkspaceFx {
     fun onScroll(ws: View) {
         if (paused) return
         val g = ws as? ViewGroup ?: return
+        if (g.windowVisibility != View.VISIBLE) {
+            // launcher is in the background: no work at all, and nothing left half-transformed
+            if (touched.isNotEmpty() || touchedKids.isNotEmpty()) resetAll()
+            return
+        }
         val w = g.width
         val n = g.childCount
         if (w <= 0 || n == 0) return
@@ -358,6 +365,16 @@ internal object WorkspaceFx {
             c.translationX = tmp.tx
             c.translationY = (touched[c] ?: 0f) + tmp.ty
             c.translationZ = tmp.tz * density
+            // GPU: a page that only moves / turns / fades is drawn into a texture once and then just composited by the
+            // RenderThread (no re-draw, no extra save-layer for alpha). Pages whose icons move themselves can't use it.
+            if (tmp.kids == 0) {
+                if (c.layerType == View.LAYER_TYPE_NONE) {
+                    c.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    layered[c] = true
+                }
+            } else {
+                dropLayer(c)
+            }
             if (tmp.kids != 0) cascade(c, o, c.width.toFloat(), c.height.toFloat(), tmp.kids) else if (touchedKids.isNotEmpty()) resetKids(c)
         }
     }
@@ -394,8 +411,13 @@ internal object WorkspaceFx {
         }
     }
 
+    private fun dropLayer(c: View) {
+        if (layered.remove(c) != null && c.layerType == View.LAYER_TYPE_HARDWARE) c.setLayerType(View.LAYER_TYPE_NONE, null)
+    }
+
     /** Puts a page back exactly as the launcher has it. Only touches pages this class changed. */
     private fun reset(c: View) {
+        dropLayer(c)
         val ty = touched.remove(c)
         if (ty != null) {
             c.rotationX = 0f

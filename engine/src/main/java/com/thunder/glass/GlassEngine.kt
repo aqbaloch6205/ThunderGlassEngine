@@ -884,7 +884,10 @@ object GlassEngine {
 
     /** Workspace.onScrollChanged (end, smali): page transition style (see [WorkspaceFx]). */
     @JvmStatic
-    fun onWorkspaceScrolled(workspace: android.view.View) = Guard.run(TAG, Unit) { WorkspaceFx.onScroll(workspace) }
+    fun onWorkspaceScrolled(workspace: android.view.View) = Guard.run(TAG, Unit) {
+        JankMonitor.maybeAttach(workspace)
+        WorkspaceFx.onScroll(workspace)
+    }
 
     /** Workspace.moveToDefaultScreen (smali): index of the page chosen with "Default page" (0 when none / gone). */
     @JvmStatic
