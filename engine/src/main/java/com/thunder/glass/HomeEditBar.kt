@@ -135,9 +135,12 @@ internal class HomeEditBar private constructor(
     private val longPress = Runnable {
         if (tracking && !reShown) {
             tracking = false
-            dismiss(true)
+            enterDrag()
         }
     }
+    private var dragging = false
+    private var barShown = true
+    private val returnBar = Runnable { if (!closing && !dragging) animateBar(true) }
 
     private fun dp(v: Float) = v * density
     private fun dpi(v: Float) = (v * density + 0.5f).toInt()
@@ -311,6 +314,78 @@ internal class HomeEditBar private constructor(
         }
     }
 
+    /** A drag starts: only the buttons give way (the dock is needed to drop on); badges and the stepped-back screen stay. */
+    private fun enterDrag() {
+        if (closing || dragging) return
+        dragging = true
+        handler.removeCallbacks(returnBar)
+        animateBar(false)
+    }
+
+    /** Buttons + dock only: [show] true = dock away, buttons in (like the entrance); false = buttons away, dock back. */
+    private fun animateBar(show: Boolean) {
+        if (closing || cells.isEmpty()) return
+        if (show == barShown && animator == null) return
+        barShown = show
+        animator?.cancel()
+        val n = cells.size
+        val sA = FloatArray(n) { cells[it].alpha }
+        val sT = FloatArray(n) { cells[it].translationY }
+        val sS = FloatArray(n) { cells[it].scaleX }
+        val hA = hotseat?.alpha ?: 0f
+        val hT = hotseat?.translationY ?: 0f
+        cells.forEach { it.visibility = View.VISIBLE }
+        hotseat?.visibility = hotVis
+        val total = if (show) 440f else 300f
+        val anim = ValueAnimator.ofFloat(0f, 1f)
+        anim.duration = total.toLong()
+        anim.interpolator = LinearInterpolator()
+        anim.addUpdateListener {
+            val ms = it.animatedFraction * total
+            cells.forEachIndexed { i, c ->
+                if (show) {
+                    val local = ((ms - 70f - i * 40f) / 300f).coerceIn(0f, 1f)
+                    val move = SPRING.getInterpolation(local)
+                    c.alpha = sA[i] + (1f - sA[i]) * FADE.getInterpolation((local * 1.6f).coerceAtMost(1f))
+                    c.translationY = sT[i] * (1f - move)
+                    val s = sS[i] + (1f - sS[i]) * move
+                    c.scaleX = s
+                    c.scaleY = s
+                } else {
+                    val local = ((ms - (n - 1 - i) * 22f) / 200f).coerceIn(0f, 1f)
+                    val p = LEAVE.getInterpolation(local)
+                    c.alpha = sA[i] * (1f - p)
+                    c.translationY = sT[i] + (dp(LEAVE_SINK) - sT[i]) * p
+                    val s = sS[i] + (LEAVE_SCALE - sS[i]) * p
+                    c.scaleX = s
+                    c.scaleY = s
+                }
+            }
+            hotseat?.let { h ->
+                if (show) {
+                    val hp = HOT_OUT.getInterpolation((ms / HOT_OUT_MS).coerceIn(0f, 1f))
+                    h.alpha = hA * (1f - hp)
+                    h.translationY = hT + (hotTy + hotSlide - hT) * hp
+                } else {
+                    val local = ((ms - 40f) / 260f).coerceIn(0f, 1f)
+                    h.alpha = hA + (hotAlpha - hA) * FADE.getInterpolation((local * 1.5f).coerceAtMost(1f))
+                    h.translationY = hT + (hotTy - hT) * HOT_BOUNCE.getInterpolation(local)
+                }
+            }
+        }
+        anim.addListener(object : AnimatorListenerAdapter() {
+            private var cancelled = false
+            override fun onAnimationCancel(a: Animator) { cancelled = true }
+            override fun onAnimationEnd(a: Animator) {
+                if (cancelled) return
+                animator = null
+                if (show) hotseat?.visibility = View.INVISIBLE else cells.forEach { it.visibility = View.INVISIBLE }
+            }
+        })
+        animator = anim
+        anim.start()
+    }
+
     /** [p] 0 = home screen as it was, 1 = stepped back (workspace [RECEDE_SCALE], dim [RECEDE_DIM]). */
     private fun setRecede(p: Float) {
         workspace?.let {
@@ -329,8 +404,10 @@ internal class HomeEditBar private constructor(
         }
         closing = true
         handler.removeCallbacks(longPress)
+        handler.removeCallbacks(returnBar)
         animator?.cancel()
         animator = null
+        cells.forEach { it.visibility = View.VISIBLE }
         if (!animated || cells.isEmpty()) {
             finish()
             return
@@ -393,6 +470,7 @@ internal class HomeEditBar private constructor(
             it.visibility = hotVis
         }
         handler.removeCallbacks(ticker)
+        handler.removeCallbacks(returnBar)
         EditConfirmDialog.dismissCurrent(false)
         badges.forEach { (v, d) -> try { v.overlay.remove(d) } catch (_: Throwable) { } }
         badges.clear()
@@ -634,6 +712,7 @@ internal class HomeEditBar private constructor(
     }
 
     private fun insideBar(rawX: Float, rawY: Float): Boolean {
+        if (!barShown) return false
         val r = row ?: return false
         val loc = IntArray(2)
         r.getLocationOnScreen(loc)
@@ -648,6 +727,11 @@ internal class HomeEditBar private constructor(
      */
     private fun track(e: MotionEvent) {
         if (closing) return
+        if (dragging && (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL)) {
+            dragging = false
+            handler.removeCallbacks(returnBar)
+            handler.postDelayed(returnBar, 260L)
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 handler.removeCallbacks(longPress)
@@ -747,7 +831,7 @@ internal class HomeEditBar private constructor(
         if (isFolder(tag)) {
             val sx = (tag.field("spanX") as? Int) ?: 1
             val sy = (tag.field("spanY") as? Int) ?: 1
-            if (sx > 1 || sy > 1) return PointF(dp(8f) + r, dp(8f) + r)
+            if (sx > 1 || sy > 1) return PointF(dp(6f) + r, dp(6f) + r)
         }
         var iconW = (v as? TextView)?.compoundDrawablesRelative?.getOrNull(1)?.bounds?.width() ?: 0
         if (iconW <= 0) {
@@ -755,24 +839,18 @@ internal class HomeEditBar private constructor(
             iconW = iconSizePx
         }
         if (iconW <= 0 || iconW > v.width) iconW = v.width
-        return PointF((v.width - iconW) / 2f + r * 0.95f, v.paddingTop + r * 0.95f)
+        return PointF((v.width - iconW) / 2f + r * 0.55f, v.paddingTop + r * 0.55f)
     }
 
     private inner class BadgeDrawable(private val host: View) : Drawable() {
         var pop = 1f
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (night) Color.argb(236, 62, 64, 72) else Color.argb(236, 44, 46, 54)
-        }
-        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = dp(1f)
-            color = Color.argb(96, 255, 255, 255)
-        }
+        private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(60, 0, 0, 0) }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(248, 250, 250, 252) }
         private val cross = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = dp(1.8f)
+            strokeWidth = dp(2.1f)
             strokeCap = Paint.Cap.ROUND
-            color = Color.WHITE
+            color = Color.rgb(36, 38, 44)
         }
 
         fun popIn() {
@@ -792,9 +870,9 @@ internal class HomeEditBar private constructor(
             val r = dp(BADGE_R)
             canvas.save()
             canvas.scale(s, s, c.x, c.y)
+            canvas.drawCircle(c.x, c.y + dp(1.2f), r + dp(0.8f), shadow)
             canvas.drawCircle(c.x, c.y, r, fill)
-            canvas.drawCircle(c.x, c.y, r - ring.strokeWidth / 2f, ring)
-            val k = r * 0.36f
+            val k = r * 0.34f
             canvas.drawLine(c.x - k, c.y - k, c.x + k, c.y + k, cross)
             canvas.drawLine(c.x - k, c.y + k, c.x + k, c.y - k, cross)
             canvas.restore()
@@ -881,7 +959,19 @@ internal class HomeEditBar private constructor(
         val name = label.ifEmpty { "this app" }
         if (type == 0 && pkg != null && canUninstall(pkg)) {
             confirm("Uninstall $name?", "The app and its data will be deleted from your phone.", icon, "Uninstall") {
-                uninstall(pkg, user)
+                // system launcher with DELETE_PACKAGES = no second dialog: shrink the icon at once, bring it back if it fails
+                val direct = activity.checkSelfPermission("android.permission.DELETE_PACKAGES") ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (direct) {
+                    v.animate().cancel()
+                    v.animate().scaleX(0.1f).scaleY(0.1f).alpha(0f).setDuration(240).setInterpolator(AccelerateInterpolator(1.4f)).start()
+                }
+                uninstall(pkg, user) {
+                    if (direct) {
+                        v.animate().cancel()
+                        v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220).setInterpolator(OvershootInterpolator(1.6f)).start()
+                    }
+                }
             }
         } else {
             val msg = if (type == 0) "It is a system app, so it stays in the app drawer." else "This shortcut will be removed."
@@ -900,8 +990,9 @@ internal class HomeEditBar private constructor(
     }
 
     /** Silent when the launcher may (PackageInstaller), otherwise the system's own confirm screen is shown. */
-    private fun uninstall(pkg: String, user: UserHandle?) {
+    private fun uninstall(pkg: String, user: UserHandle?, onFail: () -> Unit) {
         if (user != null && user != android.os.Process.myUserHandle()) {
+            onFail()
             deleteIntent(pkg, user)
             return
         }
@@ -912,14 +1003,18 @@ internal class HomeEditBar private constructor(
                     val status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
                     if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                         val confirmIntent = i.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                        onFail() // the system asks the user itself, the icon stays until it is really gone
                         if (confirmIntent != null) {
                             confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             start(confirmIntent)
                         }
                         return // the real result arrives later
                     }
-                    if (status != PackageInstaller.STATUS_SUCCESS && status != PackageInstaller.STATUS_FAILURE_ABORTED) {
-                        Toast.makeText(activity, "Couldn't uninstall", Toast.LENGTH_SHORT).show()
+                    if (status != PackageInstaller.STATUS_SUCCESS) {
+                        onFail()
+                        if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
+                            Toast.makeText(activity, "Couldn't uninstall", Toast.LENGTH_SHORT).show()
+                        }
                     }
                     try {
                         activity.unregisterReceiver(this)
@@ -935,6 +1030,7 @@ internal class HomeEditBar private constructor(
             activity.packageManager.packageInstaller.uninstall(pkg, pi.intentSender)
         } catch (t: Throwable) {
             GlassLog.i("home edit bar: PackageInstaller uninstall failed ($t), using ACTION_DELETE")
+            onFail()
             deleteIntent(pkg, user)
         }
     }
@@ -964,16 +1060,18 @@ internal class HomeEditBar private constructor(
 
     private fun deleteFolder(v: View, info: Any) {
         val contents = (info.call("getContents") as? List<*>)?.filterNotNull()?.let { ArrayList(it) }
-        val model = activity.call("getModel")
-        val add = model?.javaClass?.methods?.firstOrNull { it.name == "addAndBindAddedWorkspaceItems" && it.parameterTypes.size == 1 }
-        if (contents == null || (contents.isNotEmpty() && (model == null || add == null))) {
+        val ws = workspace
+        val writer = activity.call("getModelWriter")
+        val ready = contents != null && ws != null && writer != null &&
+            hasMethod(ws, "getScreenOrder") && hasMethod(ws, "getScreenWithId") && hasMethod(ws, "insertNewWorkspaceScreen") &&
+            hasMethod(activity, "inflateAndBindItemWithAnimation") && hasMethod(writer, "addItemToDatabase") &&
+            hasMethod(activity, "removeItem")
+        if (!ready || contents == null) {
             // nothing has been touched: refuse rather than risk losing the apps
-            GlassLog.i("home edit bar: folder delete unavailable (contents=${contents?.size} model=$model add=$add)")
+            GlassLog.i("home edit bar: folder delete unavailable (contents=${contents?.size} ws=$ws writer=$writer)")
             Toast.makeText(activity, "Can't delete this folder", Toast.LENGTH_SHORT).show()
             return
         }
-        val pairs = ArrayList<Any>()
-        for (item in contents) pairs += android.util.Pair<Any?, Any?>(item, null)
         busy = true
         popOut(v) {
             val removed = activity.call("removeItem", v, info, true, "home edit bar delete folder")
@@ -981,16 +1079,70 @@ internal class HomeEditBar private constructor(
                 GlassLog.i("home edit bar: removeItem returned $removed")
                 v.scaleX = 1f; v.scaleY = 1f; v.alpha = 1f
                 Toast.makeText(activity, "Can't delete this folder", Toast.LENGTH_SHORT).show()
-            } else if (pairs.isNotEmpty()) {
-                // same model executor as the delete above, so the apps are re-added after the folder row is gone
+            } else {
                 try {
-                    add!!.isAccessible = true
-                    add.invoke(model, pairs)
+                    placeFolderApps(contents, info, ws!!, writer!!)
                 } catch (t: Throwable) {
-                    GlassLog.e("home edit bar: re-adding folder apps failed", t)
+                    GlassLog.e("home edit bar: placing folder apps failed", t)
                 }
             }
-            handler.postDelayed({ busy = false; refreshBadges() }, 500L)
+            handler.postDelayed({ busy = false; refreshBadges() }, 600L)
+        }
+    }
+
+    private fun hasMethod(target: Any, name: String): Boolean = target.javaClass.methods.any { it.name == name }
+
+    /**
+     * The folder is gone (view + db rows); every app goes back onto the home screen: first the free cells of the folder's own
+     * page (starting at the folder's cell), then the other pages, and a brand new page when everything is full.
+     */
+    private fun placeFolderApps(items: List<Any>, folder: Any, ws: View, writer: Any) {
+        val order = ws.call("getScreenOrder")
+        val ids = ArrayList<Int>()
+        val size = (order.call("size") as? Int) ?: 0
+        for (i in 0 until size) (order.call("get", i) as? Int)?.let { if (it >= 0) ids += it }
+        val home = (folder.field("screenId") as? Int) ?: -1
+        val startCell = ((folder.field("cellY") as? Int) ?: 0) to ((folder.field("cellX") as? Int) ?: 0)
+        val pages = ArrayList<Int>()
+        if (home in ids) pages += home
+        ids.filter { it != home }.forEach { pages += it }
+        val reserved = HashSet<Long>()
+        fun key(screen: Int, x: Int, y: Int) = screen * 1_000_000L + y * 1_000L + x
+
+        fun findFree(screen: Int, firstPage: Boolean): Pair<Int, Int>? {
+            val cl = ws.call("getScreenWithId", screen) ?: return null
+            val cx = (cl.call("getCountX") as? Int) ?: return null
+            val cy = (cl.call("getCountY") as? Int) ?: return null
+            if (cx <= 0 || cy <= 0) return null
+            val start = if (firstPage && screen == home) (startCell.first.coerceIn(0, cy - 1) * cx + startCell.second.coerceIn(0, cx - 1)) else 0
+            for (k in 0 until cx * cy) {
+                val idx = (start + k) % (cx * cy)
+                val x = idx % cx
+                val y = idx / cx
+                // anything but a clear "false" counts as occupied, so a failing reflection call can never stack two apps
+                if (cl.call("isOccupied", x, y) == false && key(screen, x, y) !in reserved) return x to y
+            }
+            return null
+        }
+
+        for (item in items) {
+            var spot: Triple<Int, Int, Int>? = null
+            for (page in pages) {
+                val f = findFree(page, true) ?: continue
+                spot = Triple(page, f.first, f.second)
+                break
+            }
+            if (spot == null) {
+                val newId = (pages.maxOrNull() ?: -1) + 1
+                ws.call("insertNewWorkspaceScreen", newId)
+                pages += newId
+                spot = Triple(newId, 0, 0)
+                GlassLog.i("home edit bar: new page $newId for the apps of the deleted folder")
+            }
+            reserved += key(spot.first, spot.second, spot.third)
+            // container -100 = CONTAINER_DESKTOP; the writer gives the item a fresh row id
+            writer.call("addItemToDatabase", item, -100, spot.first, spot.second, spot.third)
+            activity.call("inflateAndBindItemWithAnimation", item)
         }
     }
 
@@ -1119,8 +1271,8 @@ internal class HomeEditBar private constructor(
         private const val BADGE_DELAY = 200f
         private const val BADGE_MS = 380f
         private const val BADGE_OUT_MS = 160f
-        private const val BADGE_R = 10f // dp
-        private const val HIT_R = 22f // dp
+        private const val BADGE_R = 11.5f // dp
+        private const val HIT_R = 25f // dp
         private val BADGE_SPRING = OvershootInterpolator(2.2f)
 
         // exit

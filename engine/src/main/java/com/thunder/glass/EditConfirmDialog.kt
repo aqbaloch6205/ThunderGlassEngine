@@ -75,7 +75,7 @@ internal class EditConfirmDialog private constructor(
                 setColor(if (night) Color.argb(150, 26, 28, 34) else Color.argb(176, 250, 250, 253))
             }
         }
-        GlassEngine.attach(cardView, PrefKeys.POPUP)
+        GlassEngine.attach(cardView, PrefKeys.POPUP, 1.3f)
 
         if (icon != null) {
             val img = ImageView(activity).apply {

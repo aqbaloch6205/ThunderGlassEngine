@@ -127,12 +127,16 @@ object GlassEngine {
 
     /** Puts live glass behind [view]'s content; its current background is used as the shape. */
     @JvmStatic
-    fun attach(view: View, surface: String) {
+    fun attach(view: View, surface: String) = attach(view, surface, 1f)
+
+    /** [saturation] multiplies the surface's glass saturation for this view only (1 = as configured). */
+    @JvmStatic
+    fun attach(view: View, surface: String, saturation: Float) {
         Guard.run(TAG, Unit) {
             init(view)
             if (attached.containsKey(view)) return@run
             val original = view.background
-            val glass = ViewGlassDrawable(view, original) { paramsFor(view, surface) }
+            val glass = ViewGlassDrawable(view, original) { paramsFor(view, surface, saturation) }
             val wrapper = LayerDrawable(arrayOf<Drawable>(glass, original ?: ColorDrawable(0)))
             attached[view] = Attached(original, wrapper)
             view.background = wrapper
@@ -1119,7 +1123,7 @@ object GlassEngine {
 
     // ------------------------------------------------------------------ internal
 
-    private fun paramsFor(view: View, surface: String): ViewGlassParams {
+    private fun paramsFor(view: View, surface: String, saturation: Float = 1f): ViewGlassParams {
         val s = GlassConfig.surface(surface)
         return if (GlassConfig.active(surface)) {
             // frost: a white veil over the blurred backdrop, "<surface>_tint" percent (dock only for now)
@@ -1132,7 +1136,8 @@ object GlassEngine {
             val night = (view.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
             val veilColor = if (night) Color.argb(veil, 18, 18, 22) else Color.argb(veil, 255, 255, 255)
-            ViewGlassParams(s.blurRadiusPx, s.style, dim = veilColor)
+            val style = if (saturation == 1f) s.style else s.style.copy(saturation = s.style.saturation * saturation)
+            ViewGlassParams(s.blurRadiusPx, style, dim = veilColor)
         } else {
             ViewGlassParams(0f, LiquidGlassStyle(rim = 0f, reflection = 0f), rimOnly = true)
         }
