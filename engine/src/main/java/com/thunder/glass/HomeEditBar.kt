@@ -1671,8 +1671,93 @@ internal class HomeEditBar private constructor(
             removePage(items, id)
             return
         }
-        val msg = "The ${items.size} ${if (items.size == 1) "item" else "items"} on it will be removed from your Home screen. Apps stay in the app drawer."
-        confirm("Remove this page?", "Page ${index + 1}", msg, null, "Remove") { removePage(items, id) }
+        // OEM behaviour: nothing is lost. Everything on the page moves to free spots on the other pages; if there is not
+        // enough room for all of it the page stays exactly as it is.
+        val plan = planMoves(index, items)
+        if (plan == null) {
+            toast("Not enough space on the other pages")
+            return
+        }
+        moveAndRemove(index, id, plan)
+    }
+
+    private class Move(val view: View, val info: Any, val screenId: Int, val x: Int, val y: Int)
+
+    /** First free spot (nearest page first) for every item of page [index]; null when even one does not fit anywhere. */
+    private fun planMoves(index: Int, items: List<View>): List<Move>? {
+        val ws = workspace ?: return null
+        val writer = activity.call("getModelWriter") ?: return null
+        if (!hasMethod(writer, "moveItemInDatabase") || !hasMethod(ws, "addInScreen")) return null
+        val pages = pageViews()
+        val targets = pages.indices.filter { it != index }.sortedBy { abs(it - index) }
+        if (targets.isEmpty()) return null
+        val reserved = HashSet<Long>()
+        fun key(screen: Int, x: Int, y: Int) = screen * 1_000_000L + y * 1_000L + x
+        fun spanOf(v: View, name: String): Int = ((v.tag.field(name) as? Int) ?: 1).coerceAtLeast(1)
+
+        fun fits(cl: View, sid: Int, x: Int, y: Int, sx: Int, sy: Int): Boolean {
+            for (dy in 0 until sy) for (dx in 0 until sx) {
+                // anything but a clear "false" counts as occupied, so a failing reflection call can never stack two items
+                if (cl.call("isOccupied", x + dx, y + dy) != false || key(sid, x + dx, y + dy) in reserved) return false
+            }
+            return true
+        }
+
+        val out = ArrayList<Move>()
+        // big things (widgets) first, they are the hardest to fit
+        for (v in items.sortedByDescending { spanOf(it, "spanX") * spanOf(it, "spanY") }) {
+            val info = v.tag ?: return null
+            val sx = spanOf(v, "spanX")
+            val sy = spanOf(v, "spanY")
+            var spot: Move? = null
+            for (pi in targets) {
+                val sid = screenIdOf(pi)
+                if (sid < 0) continue
+                val cl = pages[pi]
+                val cx = (cl.call("getCountX") as? Int) ?: continue
+                val cy = (cl.call("getCountY") as? Int) ?: continue
+                var found = false
+                for (y in 0..(cy - sy)) {
+                    for (x in 0..(cx - sx)) {
+                        if (fits(cl, sid, x, y, sx, sy)) {
+                            spot = Move(v, info, sid, x, y)
+                            found = true
+                            break
+                        }
+                    }
+                    if (found) break
+                }
+                if (found) break
+            }
+            val m = spot ?: return null
+            for (dy in 0 until sy) for (dx in 0 until sx) reserved += key(m.screenId, m.x + dx, m.y + dy)
+            out += m
+        }
+        return out
+    }
+
+    private fun moveAndRemove(index: Int, pageId: Int, plan: List<Move>) {
+        val ws = workspace ?: return
+        val writer = activity.call("getModelWriter") ?: return
+        val from = pageViews().getOrNull(index) as? ViewGroup ?: return
+        busy = true
+        plan.forEach { it.view.animate().cancel(); it.view.animate().alpha(0f).setDuration(120).start() }
+        handler.postDelayed({
+            try {
+                for (m in plan) {
+                    val v = m.view
+                    from.removeView(v) // the page's own removeView keeps its cell bookkeeping right
+                    writer.call("moveItemInDatabase", m.info, -100, m.screenId, m.x, m.y)
+                    ws.call("addInScreen", v, -100, m.screenId, m.x, m.y, (m.info.field("spanX") as? Int) ?: 1, (m.info.field("spanY") as? Int) ?: 1)
+                    v.alpha = 0f
+                    v.animate().alpha(1f).setDuration(260).setInterpolator(IOS).start()
+                }
+            } catch (t: Throwable) {
+                GlassLog.e("home edit bar: moving page items failed", t)
+            }
+            removePage(emptyList(), pageId)
+            toast("Moved ${plan.size} ${if (plan.size == 1) "item" else "items"} to other pages")
+        }, 140L)
     }
 
     private fun removePage(items: List<View>, screenId: Int) {
@@ -2753,15 +2838,26 @@ internal class HomeEditBar private constructor(
             if (returnHooked.put(activity, true) != null) return
             var away = false
             var skip = false
+            var returnUntil = 0L
             activity.application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
                 override fun onActivityCreated(a: Activity, s: Bundle?) {}
                 override fun onActivityStarted(a: Activity) {
                     if (a !== activity) return
                     val go = away
                     away = false
-                    if (go) Guard.run(TAG, Unit) { openDefaultNow(ws) }
+                    GlassLog.i("default page: launcher started, came from an app=$go")
+                    if (go) {
+                        returnUntil = android.os.SystemClock.uptimeMillis() + 900L
+                        Guard.run(TAG, Unit) { openDefaultNow(ws) }
+                        // the launcher may put its own page back (first page) a little later: look again a few times
+                        for (d in longArrayOf(60L, 180L, 400L, 800L)) ws.postDelayed({
+                            if (android.os.SystemClock.uptimeMillis() <= returnUntil + 50L) Guard.run(TAG, Unit) { openDefaultNow(ws) }
+                        }, d)
+                    }
                 }
-                override fun onActivityResumed(a: Activity) {}
+                override fun onActivityResumed(a: Activity) {
+                    if (a === activity && android.os.SystemClock.uptimeMillis() <= returnUntil) Guard.run(TAG, Unit) { openDefaultNow(ws) }
+                }
                 override fun onActivityPaused(a: Activity) {
                     if (a === activity && isShown()) skip = true
                 }
@@ -2793,6 +2889,7 @@ internal class HomeEditBar private constructor(
             if (ws.call("workspaceInModalState") == true) return
             val idx = defaultPageIndexOf(ws)
             val now = (ws.call("getNextPage") as? Int) ?: (ws.call("getCurrentPage") as? Int) ?: return
+            GlassLog.i("default page: return to home, now=$now target=$idx")
             if (idx != now) ws.call("setCurrentPage", idx)
         }
 
