@@ -100,6 +100,7 @@ then the apps are re-added with LauncherModel.addAndBindAddedWorkspaceItems (sto
 - `thunder_glass_home_edit_dock_on_drag`: 0 (default) dock stays away and the buttons stay while dragging, 1 = old look (dock back, buttons away)
 Log tag `ThunderGlass`: "home edit bar: page highlight via ..." tells which launcher hook was found.
 
-Edit bar buttons: Add page, Remove page (items on it are removed from Home, apps stay in the drawer), Default page (Home goes
-to it; saved in the launcher's own prefs, needs the `onHomeIntent` hook), Wallpaper, Widgets, Home settings. The uninstall
-screen no longer closes edit mode.
+Edit bar: Pages, Wallpaper, Widgets, Home settings. "Pages" turns the same bar into a strip of page cards (thumbnail, home =
+default page, x = remove page, "Add page" card); Back / tap outside / starting a drag returns to the buttons. Removing a page
+removes its items from Home (apps stay in the drawer). The default page is saved in the launcher's own prefs and used by the
+`onHomeIntent` hook. The uninstall screen no longer closes edit mode.
