@@ -22,6 +22,7 @@ import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.CornerPathEffect
 import android.graphics.Paint
+import android.graphics.PorterDuff
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
@@ -43,6 +44,7 @@ import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -397,6 +399,7 @@ internal class HomeEditBar private constructor(
                     }
                 }
                 if (!driveScale) applyPageHighlight(1f)
+                if (pagesP > 0.01f || ghosts.isNotEmpty()) Guard.run(TAG, Unit) { updateGhosts() }
                 if (hideRemove) hideDropTargets()
                 // the dock stays away while dragging too (unless the old behaviour is switched on)
                 if (barShown && (!dragging || !dockOnDrag) && animator == null) {
@@ -641,6 +644,7 @@ internal class HomeEditBar private constructor(
         pagesAnim = null
         pagesMode = false
         cancelReorder()
+        removeGhosts()
         panel?.animate()?.alpha(0f)?.translationY(dp(30f))?.setDuration(200)?.start()
         animator?.cancel()
         animator = null
@@ -715,6 +719,7 @@ internal class HomeEditBar private constructor(
         handler.removeCallbacks(returnBar)
         handler.removeCallbacks(pagesTicker)
         cancelReorder()
+        removeGhosts()
         pagesAnim?.cancel()
         pagesAnim = null
         panel = null
@@ -1064,7 +1069,7 @@ internal class HomeEditBar private constructor(
     private var screenWpx = 0
     private var selected = -1
 
-    private class Card(val index: Int, val thumb: PageThumb, val label: TextView, val root: View)
+    private class Card(val index: Int, val thumb: PageThumb, val label: TextView, val root: View, val top: View)
 
     private val cards = ArrayList<Card>()
     private val pagesTicker = object : Runnable {
@@ -1124,6 +1129,18 @@ internal class HomeEditBar private constructor(
 
     private fun disc(color: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
 
+    /** Round glass button on the page cards: soft translucent fill + hairline ring; blue (with a lighter ring) when on. */
+    private fun glassDisc(on: Boolean) = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        if (on) {
+            setColor(BLUE)
+            setStroke(dpi(1.5f), Color.argb(120, 170, 205, 255))
+        } else {
+            setColor(if (night) Color.argb(58, 255, 255, 255) else Color.argb(96, 40, 44, 56))
+            setStroke(dpi(1f), Color.argb(70, 255, 255, 255))
+        }
+    }
+
     private fun greyDisc() = disc(if (night) Color.argb(70, 255, 255, 255) else Color.argb(96, 52, 56, 66))
 
     private fun showPages() {
@@ -1145,11 +1162,15 @@ internal class HomeEditBar private constructor(
             // floating rounded glass sheet behind the cards (live glass is attached below)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(30f)
+                cornerRadius = dp(32f)
                 setColor(if (night) Color.argb(44, 255, 255, 255) else Color.argb(66, 36, 40, 52))
                 setStroke(dpi(1f), Color.argb(56, 255, 255, 255))
             }
-            setPadding(0, dpi(14f), 0, dpi(12f))
+            setPadding(0, dpi(16f), 0, dpi(14f))
+            setOnTouchListener { _, ev ->
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) scrollAnim?.cancel()
+                false
+            }
         }
         val holder = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1222,38 +1243,54 @@ internal class HomeEditBar private constructor(
             panel = null
             panelRow = null
             cards.clear()
+            removeGhosts()
         }
     }
 
-    /** Buttons <-> page cards, one soft cross-move: the old set sinks and fades, the new one springs up. */
+    /**
+     * Buttons <-> page cards in one motion on the iOS sheet curve: the home screen steps back and the glass sheet rises
+     * together, the cards follow one after the other. Closing is the same curve in reverse, a little quicker.
+     */
     private fun animatePages(toPages: Boolean, end: () -> Unit) {
         pagesAnim?.cancel()
         val r = row ?: return
         val p = panel ?: return
+        val holder = panelRow
         val r0 = r.alpha
         val rTy = r.translationY
         val p0 = p.alpha
-        val pTy = if (toPages) dp(44f) else p.translationY
+        val pTy = if (toPages) dp(64f) else p.translationY
         val pg0 = pagesP
         r.visibility = View.VISIBLE
         p.visibility = View.VISIBLE
+        val total = if (toPages) 640f else 400f
+        val main = if (toPages) 520f else 380f
         val a = ValueAnimator.ofFloat(0f, 1f)
-        a.duration = if (toPages) 340L else 280L
+        a.duration = total.toLong()
         a.interpolator = LinearInterpolator()
         a.addUpdateListener {
-            val t = it.animatedFraction
-            pagesP = if (toPages) pg0 + (1f - pg0) * RECEDE.getInterpolation(t) else pg0 * (1f - RECEDE_BACK.getInterpolation(t))
+            val ms = it.animatedFraction * total
+            val t = (ms / main).coerceIn(0f, 1f)
+            val e = IOS.getInterpolation(t)
+            pagesP = if (toPages) pg0 + (1f - pg0) * e else pg0 * (1f - e)
             applyWorkspace()
             if (toPages) {
-                r.alpha = r0 * (1f - (t * 2.2f).coerceAtMost(1f))
-                r.translationY = rTy + (dp(18f) - rTy) * LEAVE.getInterpolation(t)
-                p.alpha = p0 + (1f - p0) * (((t - 0.15f) * 1.7f).coerceIn(0f, 1f))
-                p.translationY = pTy * (1f - SPRING.getInterpolation(t))
+                r.alpha = r0 * (1f - (t * 2.6f).coerceAtMost(1f))
+                r.translationY = rTy + (dp(18f) - rTy) * e
+                p.alpha = p0 + (1f - p0) * (t * 3.2f).coerceIn(0f, 1f)
+                p.translationY = pTy * (1f - e)
+                if (holder != null) for (i in 0 until holder.childCount) {
+                    val local = ((ms - 70f - i * 34f) / 420f).coerceIn(0f, 1f)
+                    val le = IOS.getInterpolation(local)
+                    val c = holder.getChildAt(i)
+                    c.alpha = le
+                    c.translationY = (1f - le) * dp(30f)
+                }
             } else {
-                p.alpha = p0 * (1f - (t * 2f).coerceAtMost(1f))
-                p.translationY = pTy + (dp(30f) - pTy) * LEAVE.getInterpolation(t)
-                r.alpha = r0 + (1f - r0) * (((t - 0.2f) * 1.6f).coerceIn(0f, 1f))
-                r.translationY = rTy * (1f - SPRING.getInterpolation(t))
+                p.alpha = p0 * (1f - (t * 2.2f).coerceAtMost(1f))
+                p.translationY = pTy + (dp(44f) - pTy) * e
+                r.alpha = r0 + (1f - r0) * ((t - 0.2f) * 1.7f).coerceIn(0f, 1f)
+                r.translationY = rTy * (1f - e)
             }
         }
         a.addListener(object : AnimatorListenerAdapter() {
@@ -1267,6 +1304,7 @@ internal class HomeEditBar private constructor(
                     r.alpha = 0f
                     p.alpha = 1f
                     p.translationY = 0f
+                    if (holder != null) for (i in 0 until holder.childCount) holder.getChildAt(i).let { c -> c.alpha = 1f; c.translationY = 0f }
                 } else {
                     r.alpha = 1f
                     r.translationY = 0f
@@ -1274,7 +1312,11 @@ internal class HomeEditBar private constructor(
                 end()
             }
         })
-        if (toPages) p.translationY = pTy
+        if (toPages) {
+            p.translationY = pTy
+            p.alpha = 0f
+            if (holder != null) for (i in 0 until holder.childCount) holder.getChildAt(i).let { c -> c.alpha = 0f; c.translationY = dp(30f) }
+        }
         pagesAnim = a
         a.start()
     }
@@ -1306,45 +1348,62 @@ internal class HomeEditBar private constructor(
             gravity = Gravity.CENTER_HORIZONTAL
             clipChildren = false
         }
-        val btn = dpi(32f)
-        val top = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.START }
+        // buttons + preview form one block that scales together (pivot: its bottom edge), the name below stays put
+        val top = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                v.pivotX = v.width / 2f
+                v.pivotY = v.height.toFloat()
+            }
+        }
+        val btn = dpi(BTN_DP)
+        val bar = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val home = ImageView(activity).apply {
             scaleType = ImageView.ScaleType.CENTER
-            setImageDrawable(Glyph(KIND_DEFAULT, (btn * 0.58f).toInt()).also { it.on = isDefault })
-            background = if (isDefault) disc(BLUE) else greyDisc()
+            setImageDrawable(Glyph(KIND_DEFAULT, (btn * 0.56f).toInt()).also { it.on = isDefault })
+            background = glassDisc(isDefault)
             isClickable = true
             setOnClickListener { setDefaultPage(index) }
             setOnTouchListener { v, ev -> springTouch(v, ev) }
         }
         val close = ImageView(activity).apply {
             scaleType = ImageView.ScaleType.CENTER
-            setImageDrawable(Glyph(KIND_CLOSE, (btn * 0.5f).toInt()))
-            background = greyDisc()
+            setImageDrawable(Glyph(KIND_CLOSE, (btn * 0.46f).toInt()))
+            background = glassDisc(false)
             isClickable = true
             setOnClickListener { askRemovePageAt(index) }
             setOnTouchListener { v, ev -> springTouch(v, ev) }
         }
-        top.addView(home, LinearLayout.LayoutParams(btn, btn))
-        top.addView(close, LinearLayout.LayoutParams(btn, btn).apply { marginStart = dpi(8f) })
-        card.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dpi(8f) })
+        // home on the left edge of the preview, close on the right edge: same line, same inset on every card
+        bar.addView(home, LinearLayout.LayoutParams(btn, btn))
+        bar.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
+        bar.addView(close, LinearLayout.LayoutParams(btn, btn))
+        top.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dpi(9f)
+            marginStart = dpi(2f)
+            marginEnd = dpi(2f)
+        })
 
         val thumb = PageThumb(page).apply {
             isClickable = true
             setOnClickListener { goToPage(index) }
             setOnTouchListener { v, ev -> cardTouch(v, ev, index) }
         }
-        card.addView(thumb, LinearLayout.LayoutParams(w, h))
+        top.addView(thumb, LinearLayout.LayoutParams(w, h))
+        card.addView(top, LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val label = TextView(activity).apply {
             text = if (isDefault) "Home" else "Page ${index + 1}"
             setTextColor(Color.WHITE)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             gravity = Gravity.CENTER_HORIZONTAL
             maxLines = 1
             setShadowLayer(dp(3f), 0f, dp(1f), Color.argb(120, 0, 0, 0))
         }
-        card.addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(8f) })
-        cards += Card(index, thumb, label, card)
+        card.addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(10f) })
+        cards += Card(index, thumb, label, card, top)
         return card
     }
 
@@ -1356,8 +1415,8 @@ internal class HomeEditBar private constructor(
             setOnClickListener { addPage() }
             setOnTouchListener { v, ev -> springTouch(v, ev) }
         }
-        val btn = dpi(32f)
-        card.addView(View(activity), LinearLayout.LayoutParams(btn, btn).apply { bottomMargin = dpi(8f) }) // same height as the others' buttons
+        val btn = dpi(BTN_DP)
+        card.addView(View(activity), LinearLayout.LayoutParams(btn, btn).apply { bottomMargin = dpi(9f) }) // same height as the others' buttons
         val box = FrameLayout(activity).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -1377,12 +1436,13 @@ internal class HomeEditBar private constructor(
         val label = TextView(activity).apply {
             text = "Add page"
             setTextColor(Color.WHITE)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             gravity = Gravity.CENTER_HORIZONTAL
             maxLines = 1
             setShadowLayer(dp(3f), 0f, dp(1f), Color.argb(120, 0, 0, 0))
         }
-        card.addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(8f) })
+        card.addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(10f) })
         return card
     }
 
@@ -1396,29 +1456,43 @@ internal class HomeEditBar private constructor(
         applySelection(cur, !first)
     }
 
-    /** The page on screen: blue frame + bold blue name + full size; the others sit a little smaller. Centred in the strip. */
+    /** The page on screen: blue frame + blue name + full size; the others sit a little smaller. Centred in the strip. */
     private fun applySelection(cur: Int, animate: Boolean) {
         cards.forEach {
             val on = it.index == cur
             it.thumb.current = on
             it.label.setTextColor(if (on) BLUE_TEXT else Color.WHITE)
-            it.label.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            it.label.typeface = if (on) android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+            else android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             val sc = if (on) 1f else CARD_IDLE_SCALE
-            it.root.animate().cancel()
-            if (animate) it.root.animate().scaleX(sc).scaleY(sc).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
-            else { it.root.scaleX = sc; it.root.scaleY = sc }
+            it.top.animate().cancel()
+            if (animate) it.top.animate().scaleX(sc).scaleY(sc).setDuration(360).setInterpolator(IOS).start()
+            else { it.top.scaleX = sc; it.top.scaleY = sc }
         }
         centerOn(cur, animate)
     }
 
+    private var scrollAnim: ValueAnimator? = null
+
+    /** Strip glides so the card is centred (iOS curve; a finger on the strip stops it). */
     private fun centerOn(index: Int, animate: Boolean) {
         val sv = panel ?: return
         val holder = panelRow ?: return
         sv.post {
-            val c = holder.getChildAt(index)
-            if (c != null) {
-                val target = (holder.left + c.left + c.width / 2 - sv.width / 2).coerceAtLeast(0)
-                if (animate) sv.smoothScrollTo(target, 0) else sv.scrollTo(target, 0)
+            val c = holder.getChildAt(index) ?: return@post
+            val max = (holder.width - sv.width).coerceAtLeast(0)
+            val target = (holder.left + c.left + c.width / 2 - sv.width / 2).coerceIn(0, max)
+            scrollAnim?.cancel()
+            val from = sv.scrollX
+            if (!animate || abs(target - from) < 2) {
+                sv.scrollTo(target, 0)
+                return@post
+            }
+            scrollAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 440L
+                interpolator = IOS
+                addUpdateListener { sv.scrollTo((from + (target - from) * it.animatedFraction).toInt(), 0) }
+                start()
             }
         }
     }
@@ -1614,6 +1688,92 @@ internal class HomeEditBar private constructor(
         toast("Set as default page")
     }
 
+    // ------------------------------------------------------------------ neighbour pages
+    //
+    // With the cards open the home screen is small enough to show a slice of the pages next to the current one, but the
+    // launcher only draws the current page while it is at rest. So the two neighbours are drawn by hand: a "ghost" view
+    // draws the real page view (live icons, folders, badges) at exactly the place the launcher would put it. While the
+    // launcher scrolls it draws them itself, the ghosts step aside then.
+
+    private inner class Ghost : View(activity) {
+        var page: View? = null
+        var dimColor = 0
+
+        override fun onDraw(canvas: Canvas) {
+            val p = page ?: return
+            if (p.width <= 0) return
+            if (dimColor == 0) {
+                p.draw(canvas)
+                return
+            }
+            // same soft dim the launcher's own pages get from the edit-mode backdrop
+            val sc = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
+            p.draw(canvas)
+            canvas.drawColor(dimColor, PorterDuff.Mode.SRC_ATOP)
+            canvas.restoreToCount(sc)
+        }
+    }
+
+    private val ghosts = ArrayList<Ghost>(2)
+    private var ghostInvAt = 0L
+
+    private fun updateGhosts() {
+        val ws = workspace as? ViewGroup ?: return
+        val r = root ?: return
+        val parent = ws.parent as? View ?: return
+        val show = pagesP > 0.01f && !closing && ws.call("isPageInTransition") != true
+        val pages = pageViews()
+        val cur = pageIndex()
+        val pl = IntArray(2)
+        parent.getLocationOnScreen(pl)
+        val rl = IntArray(2)
+        r.getLocationOnScreen(rl)
+        val now = android.os.SystemClock.uptimeMillis()
+        val refresh = now - ghostInvAt > 120L
+        if (refresh) ghostInvAt = now
+        val dimNow = Color.argb(dim, 0, 0, 0)
+        for (k in 0..1) {
+            val page = pages.getOrNull(if (k == 0) cur - 1 else cur + 1)
+            if (page == null || page.width <= 0 || !show) {
+                ghosts.getOrNull(k)?.visibility = View.INVISIBLE
+                continue
+            }
+            while (ghosts.size <= k) {
+                val g = Ghost()
+                ghosts += g
+                g.visibility = View.INVISIBLE
+                r.addView(g, 0, FrameLayout.LayoutParams(page.width, page.height))
+            }
+            val g = ghosts[k]
+            val lp = g.layoutParams
+            if (lp.width != page.width || lp.height != page.height) {
+                g.layoutParams = FrameLayout.LayoutParams(page.width, page.height)
+            }
+            val sx = ws.scaleX
+            val sy = ws.scaleY
+            val lx = (page.left - ws.scrollX).toFloat()
+            val ly = (page.top - ws.scrollY).toFloat()
+            g.pivotX = 0f
+            g.pivotY = 0f
+            g.scaleX = sx
+            g.scaleY = sy
+            g.x = pl[0] - rl[0] + ws.left + ws.translationX + ws.pivotX + (lx - ws.pivotX) * sx
+            g.y = pl[1] - rl[1] + ws.top + ws.translationY + ws.pivotY + (ly - ws.pivotY) * sy
+            g.alpha = (pagesP * recedeP).coerceIn(0f, 1f)
+            var redraw = refresh
+            if (g.page !== page) { g.page = page; redraw = true }
+            if (g.dimColor != dimNow) { g.dimColor = dimNow; redraw = true }
+            if (g.visibility != View.VISIBLE) { g.visibility = View.VISIBLE; redraw = true }
+            if (redraw) g.invalidate()
+        }
+    }
+
+    private fun removeGhosts() {
+        val r = root
+        ghosts.forEach { g -> try { r?.removeView(g) } catch (_: Throwable) { } }
+        ghosts.clear()
+    }
+
     // ------------------------------------------------------------------ reorder pages (hold a card, drag sideways)
 
     private var reordering = false
@@ -1704,6 +1864,7 @@ internal class HomeEditBar private constructor(
             it.scaleX = 1f
             it.scaleY = 1f
         }
+        scrollAnim?.cancel()
         panel?.requestDisallowInterceptTouchEvent(true)
         try {
             activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -1711,7 +1872,7 @@ internal class HomeEditBar private constructor(
         }
         card.animate().cancel()
         card.translationZ = dp(14f)
-        card.animate().scaleX(1.1f).scaleY(1.1f).alpha(0.95f).setDuration(160).setInterpolator(DecelerateInterpolator()).start()
+        card.animate().scaleX(1.08f).scaleY(1.08f).alpha(0.96f).setDuration(260).setInterpolator(OvershootInterpolator(1.4f)).start()
         handler.removeCallbacks(reorderTick)
         handler.post(reorderTick)
     }
@@ -1768,7 +1929,7 @@ internal class HomeEditBar private constructor(
                 else -> 0f
             }
             c.animate().cancel()
-            c.animate().translationX(t).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
+            c.animate().translationX(t).setDuration(280).setInterpolator(IOS).start()
         }
     }
 
@@ -1784,14 +1945,14 @@ internal class HomeEditBar private constructor(
         val n = pageViews().size
         if (to == from) {
             // nothing moved: everything glides back
-            for (i in 0 until n) holder.getChildAt(i)?.animate()?.translationX(0f)?.setDuration(180)?.start()
-            card.animate().translationX(0f).alpha(1f).scaleX(CARD_IDLE_SCALE).scaleY(CARD_IDLE_SCALE).setDuration(180)
+            for (i in 0 until n) holder.getChildAt(i)?.animate()?.translationX(0f)?.setDuration(260)?.setInterpolator(IOS)?.start()
+            card.animate().translationX(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(IOS)
                 .withEndAction { card.translationZ = 0f; syncAfterReorder(false) }.start()
             return
         }
         val target = (holder.getChildAt(to).left - holder.getChildAt(from).left).toFloat()
         busy = true
-        card.animate().translationX(target).alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).setInterpolator(DecelerateInterpolator())
+        card.animate().translationX(target).alpha(1f).scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(IOS)
             .withEndAction {
                 card.translationZ = 0f
                 val ok = Guard.run(TAG, false) { reorderPages(from, to) }
@@ -1812,6 +1973,7 @@ internal class HomeEditBar private constructor(
     }
 
     private fun cancelReorder() {
+        scrollAnim?.cancel()
         handler.removeCallbacks(reorderPress)
         handler.removeCallbacks(reorderTick)
         reordering = false
@@ -2438,7 +2600,10 @@ internal class HomeEditBar private constructor(
         private const val PAGES_TOP = 12f // dp: free room between the status bar and the home-screen card
         private const val PAGES_MAX = 0.86f // biggest size of the home-screen card
         private const val REORDER_HOLD_MS = 340L // hold a page card this long to lift it
-        private const val CARD_IDLE_SCALE = 0.94f
+        private const val CARD_IDLE_SCALE = 0.93f
+        private const val BTN_DP = 30f // home / close discs on a page card
+        // iOS sheet curve: fast start, long soft landing (used for every move in the page cards)
+        private val IOS = PathInterpolator(0.32f, 0.72f, 0f, 1f)
 
         // x badges
         private const val BADGE_DELAY = 200f
