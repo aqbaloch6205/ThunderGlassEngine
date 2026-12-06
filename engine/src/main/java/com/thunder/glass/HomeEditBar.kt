@@ -246,8 +246,138 @@ internal class HomeEditBar private constructor(
 
         decor.addView(rootView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         installWindowHooks()
+        startShake()
         playShow()
         return true
+    }
+
+    // ------------------------------------------------------------------ shake to arrange
+    //
+    // Shaking the phone while the edit bar is open asks (never does it by itself) whether to tidy the home screen: on every
+    // page the icons and folders move up to fill the empty spots, in reading order. Widgets stay where they are, nothing is
+    // removed and no page is added or dropped.
+
+    private var sensors: android.hardware.SensorManager? = null
+    private var shakeListener: android.hardware.SensorEventListener? = null
+    private var shakeHits = 0
+    private var shakeFirstAt = 0L
+    private var shakeLastAt = 0L
+    private var shakeCooldownUntil = 0L
+
+    private fun startShake() {
+        try {
+            val sm = activity.getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager ?: return
+            val acc = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) ?: return
+            val l = object : android.hardware.SensorEventListener {
+                override fun onSensorChanged(e: android.hardware.SensorEvent) {
+                    val g = Math.sqrt((e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]).toDouble()) / 9.81
+                    if (g < SHAKE_G) return
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now < shakeCooldownUntil || now - shakeLastAt < 90L) return
+                    shakeLastAt = now
+                    if (now - shakeFirstAt > 900L) { shakeFirstAt = now; shakeHits = 0 }
+                    shakeHits++
+                    if (shakeHits >= SHAKE_HITS) {
+                        shakeHits = 0
+                        shakeCooldownUntil = now + 3500L
+                        Guard.run(TAG, Unit) { onShake() }
+                    }
+                }
+                override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+            }
+            sm.registerListener(l, acc, android.hardware.SensorManager.SENSOR_DELAY_UI)
+            sensors = sm
+            shakeListener = l
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun stopShake() {
+        try {
+            shakeListener?.let { sensors?.unregisterListener(it) }
+        } catch (_: Throwable) {
+        }
+        shakeListener = null
+        sensors = null
+    }
+
+    private fun onShake() {
+        if (closing || busy || dragging || reordering) return
+        try {
+            activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        } catch (_: Throwable) {
+        }
+        confirm(
+            "Arrange home screen?", "Shake to arrange",
+            "Icons and folders on every page move up to fill the empty spots. Widgets stay where they are. Nothing is removed.",
+            null, "Arrange"
+        ) { arrangeAll() }
+    }
+
+    private fun arrangeAll() {
+        val ws = workspace ?: return
+        val writer = activity.call("getModelWriter")
+        if (writer == null || !hasMethod(writer, "moveItemInDatabase") || !hasMethod(ws, "addInScreen")) {
+            toast("Can't arrange now")
+            return
+        }
+        class Step(val page: ViewGroup, val v: View, val info: Any, val sid: Int, val x: Int, val y: Int)
+        val steps = ArrayList<Step>()
+        val pages = pageViews()
+        for ((pi, page) in pages.withIndex()) {
+            val cl = page as? ViewGroup ?: continue
+            val sid = screenIdOf(pi)
+            val cx = (cl.call("getCountX") as? Int) ?: continue
+            val cy = (cl.call("getCountY") as? Int) ?: continue
+            if (sid < 0 || cx <= 0 || cy <= 0) continue
+            fun span(v: View, n: String) = ((v.tag.field(n) as? Int) ?: 1).coerceAtLeast(1)
+            fun cellX(v: View) = (v.tag.field("cellX") as? Int) ?: 0
+            fun cellY(v: View) = (v.tag.field("cellY") as? Int) ?: 0
+            val movable = pageItems(page).filter { span(it, "spanX") == 1 && span(it, "spanY") == 1 }
+                .sortedWith(compareBy<View>({ cellY(it) }, { cellX(it) }))
+            if (movable.isEmpty()) continue
+            // cells taken by anything the move must not touch (widgets, the search row, ...): occupied and not one of ours
+            val own = HashSet<Int>()
+            movable.forEach { own += cellY(it) * cx + cellX(it) }
+            val slots = ArrayList<Int>()
+            for (i in 0 until cx * cy) {
+                val x = i % cx
+                val y = i / cx
+                val taken = cl.call("isOccupied", x, y) != false // anything but a clear "false" counts as taken
+                if (!taken || i in own) slots += i
+            }
+            if (slots.size < movable.size) continue // never guess: leave this page alone
+            movable.forEachIndexed { k, v ->
+                val target = slots[k]
+                if (target != cellY(v) * cx + cellX(v)) steps += Step(cl, v, v.tag!!, sid, target % cx, target / cx)
+            }
+        }
+        if (steps.isEmpty()) {
+            toast("Already arranged")
+            return
+        }
+        busy = true
+        steps.forEach { it.v.animate().cancel(); it.v.animate().alpha(0f).setDuration(120).start() }
+        handler.postDelayed({
+            try {
+                // take them all off first so no target cell is still held by an item that is about to move
+                steps.forEach { it.page.removeView(it.v) }
+                for (st in steps) {
+                    writer.call("moveItemInDatabase", st.info, -100, st.sid, st.x, st.y)
+                    ws.call("addInScreen", st.v, -100, st.sid, st.x, st.y, 1, 1)
+                    st.v.alpha = 0f
+                    st.v.animate().alpha(1f).setDuration(260).setInterpolator(IOS).start()
+                }
+            } catch (t: Throwable) {
+                GlassLog.e("home edit bar: arrange failed", t)
+            }
+            handler.postDelayed({
+                busy = false
+                refreshBadges()
+                if (pagesMode) fillPanel()
+            }, 400L)
+            toast("Arranged ${steps.size} ${if (steps.size == 1) "item" else "items"}")
+        }, 140L)
     }
 
     private class Item(val kind: Int, val label: String)
@@ -719,6 +849,7 @@ internal class HomeEditBar private constructor(
         handler.removeCallbacks(returnBar)
         handler.removeCallbacks(pagesTicker)
         cancelReorder()
+        stopShake()
         removeGhosts()
         pagesAnim?.cancel()
         pagesAnim = null
@@ -2742,6 +2873,8 @@ internal class HomeEditBar private constructor(
         private const val PAGES_MAX = 0.86f // biggest size of the home-screen card
         private const val REORDER_HOLD_MS = 340L // hold a page card this long to lift it
         private const val CARD_IDLE_SCALE = 0.93f
+        private const val SHAKE_G = 2.5f // force (in g) that counts as one shake hit
+        private const val SHAKE_HITS = 3 // hits within a second = a shake
         private const val BTN_DP = 30f // home / close discs inside the capsule above a page card
         private const val CAPSULE_PAD = 3f // dp around them inside the capsule
         private const val GHOST_OVERLAP = 14f // dp: neighbour pages are drawn this far into the launcher's own area, so no gap
