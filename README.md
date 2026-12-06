@@ -88,3 +88,8 @@ Round glass buttons (Wallpaper & style, Widgets, Home settings) in place of the 
 one after the other; close = tap on free space, Back, Home, vertical swipe or long-press (drag start). Horizontal swipes keep it open.
 Off switch: `settings put system thunder_glass_home_edit_bar 0` (stock popup again). Glass surface = `popup` (its blur/tint settings apply).
 Widgets sheet is reached by reflection (`WidgetsFullSheet.show`), wallpaper/settings by intent. Code: `HomeEditBar.kt`.
+
+Edit mode extras (HomeEditBar.kt / EditConfirmDialog.kt): while the bar is open every app / folder on the home screen gets an x badge (ViewOverlay drawables,
+touches seen through the Window.Callback wrapper). x on an app = glass confirm dialog -> uninstall (PackageInstaller, falls back to ACTION_DELETE;
+system apps / shortcuts = "Remove from Home" via Launcher.removeItem). x on a folder = confirm -> pop animation -> Launcher.removeItem (deletes folder + contents),
+then the apps are re-added with LauncherModel.addAndBindAddedWorkspaceItems (stock "new app" placement: free cells, new page when full). Log tag ThunderGlass "home edit bar:".

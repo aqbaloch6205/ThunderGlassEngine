@@ -5,6 +5,16 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Application
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInstaller
+import android.graphics.PointF
+import android.net.Uri
+import android.os.UserHandle
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Canvas
@@ -44,6 +54,7 @@ import com.thunder.glass.internal.GlassLog
 import com.thunder.glass.internal.Guard
 import com.thunder.glass.internal.call
 import com.thunder.glass.internal.callStatic
+import com.thunder.glass.internal.field
 import com.thunder.glass.internal.findField
 import kotlin.math.abs
 import kotlin.math.cos
@@ -93,6 +104,22 @@ internal class HomeEditBar private constructor(
     private var wsScaleX = 1f
     private var wsScaleY = 1f
     private var dim = 0
+
+    // "x" badges on the icons while the bar is open
+    private val badges = LinkedHashMap<View, BadgeDrawable>()
+    private var badgeP = 0f
+    private var busy = false
+    private var badgeDown: View? = null
+    private var iconSizePx = -1
+    private val itemInfoClass: Class<*>? by lazy { loadClass("com.android.launcher3.model.data.WorkspaceItemInfo") }
+    private val folderInfoClass: Class<*>? by lazy { loadClass("com.android.launcher3.model.data.FolderInfo") }
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (closing) return
+            Guard.run(TAG, Unit) { refreshBadges() }
+            handler.postDelayed(this, 450L)
+        }
+    }
 
     // window hooks
     private var watcher: Window.Callback? = null
@@ -253,6 +280,8 @@ internal class HomeEditBar private constructor(
     private fun playShow() {
         val total = showTotalMs()
         renderShow(0f)
+        refreshBadges()
+        handler.postDelayed(ticker, 450L)
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = total.toLong()
             interpolator = LinearInterpolator()
@@ -270,6 +299,7 @@ internal class HomeEditBar private constructor(
             it.visibility = if (hp >= 1f) View.INVISIBLE else hotVis
         }
         setRecede(RECEDE.getInterpolation((ms / RECEDE_MS).coerceIn(0f, 1f)))
+        setBadgeP(BADGE_SPRING.getInterpolation(((ms - BADGE_DELAY) / BADGE_MS).coerceIn(0f, 1f)))
         cells.forEachIndexed { i, c ->
             val local = ((ms - CELL_DELAY - i * STAGGER) / CELL_MS).coerceIn(0f, 1f)
             val move = SPRING.getInterpolation(local)
@@ -312,6 +342,7 @@ internal class HomeEditBar private constructor(
         val sS = FloatArray(n) { cells[it].scaleX }
         val hA = hotseat?.alpha ?: 0f
         val hT = hotseat?.translationY ?: 0f
+        val bp0 = badgeP
         val rStart = if (RECEDE_SCALE == 1f) 0f else ((workspace?.scaleX ?: wsScaleX) / wsScaleX - 1f) / (RECEDE_SCALE - 1f)
         hotseat?.visibility = hotVis // it must be drawable again before it fades back in
 
@@ -321,6 +352,7 @@ internal class HomeEditBar private constructor(
             interpolator = LinearInterpolator()
             addUpdateListener {
                 val ms = it.animatedFraction * total
+                setBadgeP(bp0 * (1f - LEAVE.getInterpolation((ms / BADGE_OUT_MS).coerceIn(0f, 1f))))
                 setRecede(rStart * (1f - RECEDE_BACK.getInterpolation((ms / RECEDE_BACK_MS).coerceIn(0f, 1f))))
                 cells.forEachIndexed { i, c ->
                     // the last button leaves first, so it reads as the reverse of the entrance
@@ -360,6 +392,11 @@ internal class HomeEditBar private constructor(
             it.translationY = hotTy
             it.visibility = hotVis
         }
+        handler.removeCallbacks(ticker)
+        EditConfirmDialog.dismissCurrent(false)
+        badges.forEach { (v, d) -> try { v.overlay.remove(d) } catch (_: Throwable) { } }
+        badges.clear()
+        badgeDown = null
         workspace?.let {
             it.scaleX = wsScaleX
             it.scaleY = wsScaleY
@@ -578,13 +615,18 @@ internal class HomeEditBar private constructor(
     private inner class Watcher(private val base: Window.Callback) : Window.Callback by base {
 
         override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
-            if (event != null) Guard.run(TAG, Unit) { track(event) }
+            if (event != null && !EditConfirmDialog.isShowing()) {
+                if (Guard.run(TAG, false) { handleBadgeTouch(event) }) return true
+                Guard.run(TAG, Unit) { track(event) }
+            }
             return base.dispatchTouchEvent(event)
         }
 
         override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
             if (event != null && !closing && event.keyCode == KeyEvent.KEYCODE_BACK) {
-                if (event.action == KeyEvent.ACTION_UP) dismiss(true)
+                if (event.action == KeyEvent.ACTION_UP) {
+                    if (EditConfirmDialog.isShowing()) EditConfirmDialog.dismissCurrent(true) else dismiss(true)
+                }
                 return true
             }
             return base.dispatchKeyEvent(event)
@@ -639,6 +681,326 @@ internal class HomeEditBar private constructor(
                 tracking = false
             }
         }
+    }
+
+    // ------------------------------------------------------------------ x badges, uninstall / delete folder
+
+    private fun loadClass(name: String): Class<*>? = try {
+        Class.forName(name, false, activity.classLoader)
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun isFolder(tag: Any?) = tag != null && folderInfoClass?.isInstance(tag) == true
+    private fun isApp(tag: Any?) = tag != null && itemInfoClass?.isInstance(tag) == true
+
+    /** Every icon / folder on every workspace page. */
+    private fun forEachItemView(block: (View) -> Unit) {
+        val ws = workspace as? ViewGroup ?: return
+        for (i in 0 until ws.childCount) {
+            val page = ws.getChildAt(i)
+            val container = page.call("getShortcutsAndWidgets") as? ViewGroup ?: continue
+            for (j in 0 until container.childCount) {
+                val v = container.getChildAt(j)
+                val tag = v.tag
+                if (isApp(tag) || isFolder(tag)) block(v)
+            }
+        }
+    }
+
+    /** Gives new icons a badge (e.g. apps that just left a deleted folder) and drops the ones of removed icons. */
+    private fun refreshBadges() {
+        if (closing) return
+        val seen = HashSet<View>()
+        forEachItemView { v ->
+            seen += v
+            val d = badges[v]
+            if (d == null) {
+                val nd = BadgeDrawable(v)
+                nd.setBounds(0, 0, v.width, v.height)
+                badges[v] = nd
+                v.overlay.add(nd)
+                if (badgeP >= 0.99f) nd.popIn()
+            } else if (d.bounds.width() != v.width || d.bounds.height() != v.height) {
+                d.setBounds(0, 0, v.width, v.height)
+            }
+        }
+        val it = badges.entries.iterator()
+        while (it.hasNext()) {
+            val (v, d) = it.next()
+            if (v !in seen || !v.isAttachedToWindow) {
+                try { v.overlay.remove(d) } catch (_: Throwable) { }
+                it.remove()
+            }
+        }
+    }
+
+    private fun setBadgeP(p: Float) {
+        badgeP = p
+        badges.values.forEach { it.invalidateSelf() }
+    }
+
+    /** Centre of the badge in the icon's own coordinates: top-left corner of the icon (or of a resized folder tile). */
+    private fun badgeCenter(v: View): PointF {
+        val r = dp(BADGE_R)
+        val tag = v.tag
+        if (isFolder(tag)) {
+            val sx = (tag.field("spanX") as? Int) ?: 1
+            val sy = (tag.field("spanY") as? Int) ?: 1
+            if (sx > 1 || sy > 1) return PointF(dp(8f) + r, dp(8f) + r)
+        }
+        var iconW = (v as? TextView)?.compoundDrawablesRelative?.getOrNull(1)?.bounds?.width() ?: 0
+        if (iconW <= 0) {
+            if (iconSizePx < 0) iconSizePx = (activity.call("getDeviceProfile").field("iconSizePx") as? Int) ?: 0
+            iconW = iconSizePx
+        }
+        if (iconW <= 0 || iconW > v.width) iconW = v.width
+        return PointF((v.width - iconW) / 2f + r * 0.95f, v.paddingTop + r * 0.95f)
+    }
+
+    private inner class BadgeDrawable(private val host: View) : Drawable() {
+        var pop = 1f
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (night) Color.argb(236, 62, 64, 72) else Color.argb(236, 44, 46, 54)
+        }
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1f)
+            color = Color.argb(96, 255, 255, 255)
+        }
+        private val cross = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1.8f)
+            strokeCap = Paint.Cap.ROUND
+            color = Color.WHITE
+        }
+
+        fun popIn() {
+            pop = 0f
+            ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 300
+                interpolator = OvershootInterpolator(2.2f)
+                addUpdateListener { pop = it.animatedValue as Float; invalidateSelf() }
+                start()
+            }
+        }
+
+        override fun draw(canvas: Canvas) {
+            val s = badgeP * pop
+            if (s <= 0.01f) return
+            val c = badgeCenter(host)
+            val r = dp(BADGE_R)
+            canvas.save()
+            canvas.scale(s, s, c.x, c.y)
+            canvas.drawCircle(c.x, c.y, r, fill)
+            canvas.drawCircle(c.x, c.y, r - ring.strokeWidth / 2f, ring)
+            val k = r * 0.36f
+            canvas.drawLine(c.x - k, c.y - k, c.x + k, c.y + k, cross)
+            canvas.drawLine(c.x - k, c.y + k, c.x + k, c.y - k, cross)
+            canvas.restore()
+        }
+
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(colorFilter: ColorFilter?) {}
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+
+    private fun hitBadge(x: Float, y: Float): View? {
+        val s = workspace?.scaleX ?: 1f
+        val dm = res.displayMetrics
+        val loc = IntArray(2)
+        var best: View? = null
+        var bestD = Float.MAX_VALUE
+        for (v in badges.keys) {
+            if (v.width == 0 || !v.isShown) continue
+            v.getLocationOnScreen(loc)
+            val c = badgeCenter(v)
+            val cx: Float = loc[0] + c.x * s
+            val cy: Float = loc[1] + c.y * s
+            if (cx < 0f || cx > dm.widthPixels || cy < 0f || cy > dm.heightPixels) continue
+            val d: Float = hypot(x - cx, y - cy)
+            if (d < dp(HIT_R) && d < bestD) {
+                best = v
+                bestD = d
+            }
+        }
+        return best
+    }
+
+    /** A touch that starts on a badge belongs to us (the icon underneath must not launch); true = consumed. */
+    private fun handleBadgeTouch(e: MotionEvent): Boolean {
+        if (closing || busy || badges.isEmpty()) return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (badgeP < 0.5f) return false
+                val hit = hitBadge(e.rawX, e.rawY) ?: return false
+                badgeDown = hit
+                tracking = false
+                handler.removeCallbacks(longPress)
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val v = badgeDown ?: return false
+                badgeDown = null
+                if (hitBadge(e.rawX, e.rawY) === v) onBadgeTap(v)
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                if (badgeDown == null) return false
+                badgeDown = null
+                return true
+            }
+        }
+        return badgeDown != null
+    }
+
+    private fun onBadgeTap(v: View) {
+        val info = v.tag ?: return
+        try {
+            v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        } catch (_: Throwable) {
+        }
+        val label = info.field("title")?.toString()?.trim().orEmpty()
+        if (isFolder(info)) askDeleteFolder(v, info, label) else askRemoveApp(v, info, label)
+    }
+
+    private fun confirm(title: String, message: String, icon: Drawable?, confirmLabel: String, action: () -> Unit) {
+        if (!EditConfirmDialog.show(activity, title, message, icon, confirmLabel, "Cancel", action)) action()
+    }
+
+    // ---- app: uninstall (or remove from Home when it can't be uninstalled)
+
+    private fun askRemoveApp(v: View, info: Any, label: String) {
+        val type = (info.field("itemType") as? Int) ?: -1
+        val user = info.field("user") as? UserHandle
+        val pkg = (info.call("getTargetPackage") as? String)
+            ?: (info.call("getTargetComponent") as? ComponentName)?.packageName
+        val icon = (v as? TextView)?.compoundDrawablesRelative?.getOrNull(1)?.constantState?.newDrawable()?.mutate()
+        val name = label.ifEmpty { "this app" }
+        if (type == 0 && pkg != null && canUninstall(pkg)) {
+            confirm("Uninstall $name?", "The app and its data will be deleted from your phone.", icon, "Uninstall") {
+                uninstall(pkg, user)
+            }
+        } else {
+            val msg = if (type == 0) "It is a system app, so it stays in the app drawer." else "This shortcut will be removed."
+            confirm("Remove $name from Home screen?", msg, icon, "Remove") { removeFromHome(v, info) }
+        }
+    }
+
+    private fun canUninstall(pkg: String): Boolean = try {
+        @Suppress("DEPRECATION")
+        val ai = activity.packageManager.getApplicationInfo(pkg, 0)
+        val system = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+        val updated = (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+        !system || updated
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** Silent when the launcher may (PackageInstaller), otherwise the system's own confirm screen is shown. */
+    private fun uninstall(pkg: String, user: UserHandle?) {
+        if (user != null && user != android.os.Process.myUserHandle()) {
+            deleteIntent(pkg, user)
+            return
+        }
+        try {
+            val action = "com.thunder.glass.UNINSTALL_RESULT.$pkg"
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    val status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+                    if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                        val confirmIntent = i.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                        if (confirmIntent != null) {
+                            confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            start(confirmIntent)
+                        }
+                        return // the real result arrives later
+                    }
+                    if (status != PackageInstaller.STATUS_SUCCESS && status != PackageInstaller.STATUS_FAILURE_ABORTED) {
+                        Toast.makeText(activity, "Couldn't uninstall", Toast.LENGTH_SHORT).show()
+                    }
+                    try {
+                        activity.unregisterReceiver(this)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            activity.registerReceiver(receiver, IntentFilter(action), Context.RECEIVER_NOT_EXPORTED)
+            val pi = PendingIntent.getBroadcast(
+                activity, pkg.hashCode(), Intent(action).setPackage(activity.packageName),
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            activity.packageManager.packageInstaller.uninstall(pkg, pi.intentSender)
+        } catch (t: Throwable) {
+            GlassLog.i("home edit bar: PackageInstaller uninstall failed ($t), using ACTION_DELETE")
+            deleteIntent(pkg, user)
+        }
+    }
+
+    private fun deleteIntent(pkg: String, user: UserHandle?) {
+        val i = Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (user != null) i.putExtra(Intent.EXTRA_USER, user)
+        if (!start(i)) Toast.makeText(activity, "Couldn't uninstall", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun removeFromHome(v: View, info: Any) {
+        busy = true
+        popOut(v) {
+            activity.call("removeItem", v, info, true, "home edit bar remove")
+            handler.postDelayed({ busy = false; refreshBadges() }, 350L)
+        }
+    }
+
+    // ---- folder: delete it, the apps inside go back onto the home screen (free cells, new page when full)
+
+    private fun askDeleteFolder(v: View, info: Any, label: String) {
+        val count = (info.call("getContents") as? List<*>)?.size ?: 0
+        val name = label.ifEmpty { "folder" }
+        val msg = if (count > 0) "The $count ${if (count == 1) "app" else "apps"} inside will go back to your Home screen." else "This empty folder will be removed."
+        confirm("Delete folder “$name”?", msg, null, "Delete") { deleteFolder(v, info) }
+    }
+
+    private fun deleteFolder(v: View, info: Any) {
+        val contents = (info.call("getContents") as? List<*>)?.filterNotNull()?.let { ArrayList(it) }
+        val model = activity.call("getModel")
+        val add = model?.javaClass?.methods?.firstOrNull { it.name == "addAndBindAddedWorkspaceItems" && it.parameterTypes.size == 1 }
+        if (contents == null || (contents.isNotEmpty() && (model == null || add == null))) {
+            // nothing has been touched: refuse rather than risk losing the apps
+            GlassLog.i("home edit bar: folder delete unavailable (contents=${contents?.size} model=$model add=$add)")
+            Toast.makeText(activity, "Can't delete this folder", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pairs = ArrayList<Any>()
+        for (item in contents) pairs += android.util.Pair<Any?, Any?>(item, null)
+        busy = true
+        popOut(v) {
+            val removed = activity.call("removeItem", v, info, true, "home edit bar delete folder")
+            if (removed != true) {
+                GlassLog.i("home edit bar: removeItem returned $removed")
+                v.scaleX = 1f; v.scaleY = 1f; v.alpha = 1f
+                Toast.makeText(activity, "Can't delete this folder", Toast.LENGTH_SHORT).show()
+            } else if (pairs.isNotEmpty()) {
+                // same model executor as the delete above, so the apps are re-added after the folder row is gone
+                try {
+                    add!!.isAccessible = true
+                    add.invoke(model, pairs)
+                } catch (t: Throwable) {
+                    GlassLog.e("home edit bar: re-adding folder apps failed", t)
+                }
+            }
+            handler.postDelayed({ busy = false; refreshBadges() }, 500L)
+        }
+    }
+
+    /** Pop up a little, then shrink away. */
+    private fun popOut(v: View, then: () -> Unit) {
+        v.animate().cancel()
+        v.animate().scaleX(1.12f).scaleY(1.12f).setDuration(110).setInterpolator(DecelerateInterpolator()).withEndAction {
+            v.animate().scaleX(0.1f).scaleY(0.1f).alpha(0f).setDuration(190).setInterpolator(AccelerateInterpolator(1.4f))
+                .withEndAction { then() }.start()
+        }.start()
     }
 
     // ------------------------------------------------------------------ glyphs
@@ -752,6 +1114,14 @@ internal class HomeEditBar private constructor(
         private const val RECEDE_BACK_MS = 320f
         private const val RECEDE_SCALE = 0.93f
         private const val RECEDE_DIM = 0.14f
+
+        // x badges
+        private const val BADGE_DELAY = 200f
+        private const val BADGE_MS = 380f
+        private const val BADGE_OUT_MS = 160f
+        private const val BADGE_R = 10f // dp
+        private const val HIT_R = 22f // dp
+        private val BADGE_SPRING = OvershootInterpolator(2.2f)
 
         // exit
         private const val LEAVE_MS = 200f
