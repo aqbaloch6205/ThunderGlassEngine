@@ -391,7 +391,7 @@ internal class TransitionPicker private constructor(private val activity: Activi
     private inner class MiniPage(private val idx: Int) : View(activity) {
         var kidMode = 0
         var kidO = 0f
-        private val k = FloatArray(2)
+        private val k = FloatArray(3)
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 255, 255, 255) }
         private val r = RectF()
@@ -414,11 +414,12 @@ internal class TransitionPicker private constructor(private val activity: Activi
             for (y in 0 until rows) {
                 for (x in 0 until cols) {
                     var cx = padX + cw * (x + 0.5f)
-                    val cy = padY + ch * (y + 0.5f)
+                    var cy = padY + ch * (y + 0.5f)
                     var s = s0
                     if (kidMode != 0) {
-                        WorkspaceFx.kid(kidMode, kidO, w, (y + 0.5f) / rows, (x + 0.5f) / cols, k)
+                        WorkspaceFx.kid(kidMode, kidO, w, h, (y + 0.5f) / rows, (x + 0.5f) / cols, k)
                         cx += k[0]
+                        cy += k[2]
                         s *= k[1]
                     }
                     canvas.drawRoundRect(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2, s * 0.3f, s * 0.3f, dot)
