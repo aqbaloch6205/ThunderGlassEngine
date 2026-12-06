@@ -294,11 +294,14 @@ internal class TransitionPicker private constructor(private val activity: Activi
 
     /**
      * Live preview: three little pages in a rounded window; the middle of the loop turns one page forward and back, using
-     * [WorkspaceFx.compute] for every page. Stagger shifts its rows itself (the previews have no icon views).
+     * [WorkspaceFx.compute] for every page (Cascade moves the little icons itself through [WorkspaceFx.kid]). Dynamic picks
+     * a different style for every turn, like the real home screen does.
      */
     private inner class Preview(private val style: Int) : FrameLayout(activity) {
         private val pages = Array(3) { MiniPage(it) }
         private val p = WorkspaceFx.P()
+        private var phase = -1
+        private var dynStyle = WorkspaceFx.CUBE
 
         init {
             clipChildren = true
@@ -327,7 +330,8 @@ internal class TransitionPicker private constructor(private val activity: Activi
 
         private fun frame(f: Float) {
             val w = width.toFloat()
-            if (w <= 0f) return
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
             // 0..0.15 rest, 0.15..0.45 forward, 0.45..0.6 rest, 0.6..0.9 back, 0.9..1 rest
             val pos: Float
             val forward: Boolean
@@ -338,33 +342,44 @@ internal class TransitionPicker private constructor(private val activity: Activi
                 f < 0.90f -> { pos = 1f - ease((f - 0.60f) / 0.30f); forward = false }
                 else -> { pos = 0f; forward = true }
             }
-            val origin = if (forward) 0 else 1
-            val dir = if (forward) 1f else -1f
+            // Dynamic: a new random style at every turn (the pages are at rest when the phase changes)
+            val ph = if (f in 0.15f..0.60f) 1 else 2
+            if (ph != phase) {
+                phase = ph
+                if (style == WorkspaceFx.DYNAMIC) dynStyle = WorkspaceFx.randomStyle(dynStyle)
+            }
+            val eff = if (style == WorkspaceFx.DYNAMIC) dynStyle else style
             for (i in 0 until 3) {
                 val pg = pages[i]
                 val o = i - pos
                 val a = abs(o)
-                pg.rowShift = 0f
-                if (style == WorkspaceFx.SLIDE || a < 0.002f || a > 0.995f) {
+                pg.kidsOn = false
+                if (eff == WorkspaceFx.SLIDE || a < 0.002f || a > 0.995f) {
                     pg.pivotX = w / 2f
+                    pg.pivotY = h / 2f
                     pg.rotationY = 0f
+                    pg.rotation = 0f
                     pg.scaleX = 1f
                     pg.scaleY = 1f
                     pg.alpha = 1f
                     pg.translationX = o * w
+                    pg.translationY = 0f
                     pg.translationZ = 0f
                 } else {
-                    WorkspaceFx.compute(style, o, w, i == origin, dir, p)
+                    WorkspaceFx.compute(eff, o, w, h, p)
                     pg.cameraDistance = density * 9000f
-                    pg.pivotX = w * p.pivot
-                    pg.pivotY = height / 2f
+                    pg.pivotX = w * p.pivotX
+                    pg.pivotY = h * p.pivotY
                     pg.rotationY = p.rotY
+                    pg.rotation = p.rotZ
                     pg.scaleX = p.sx
                     pg.scaleY = p.sy
                     pg.alpha = p.a
                     pg.translationX = o * w + p.tx
+                    pg.translationY = p.ty
                     pg.translationZ = p.tz * density
-                    pg.rowShift = p.rowLag
+                    pg.kidsOn = p.kids
+                    pg.kidO = o
                 }
                 pg.invalidate()
             }
@@ -372,7 +387,9 @@ internal class TransitionPicker private constructor(private val activity: Activi
     }
 
     private inner class MiniPage(private val idx: Int) : View(activity) {
-        var rowShift = 0f
+        var kidsOn = false
+        var kidO = 0f
+        private val k = FloatArray(2)
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 255, 255, 255) }
         private val r = RectF()
@@ -384,19 +401,24 @@ internal class TransitionPicker private constructor(private val activity: Activi
             val inset = dp(3f)
             r.set(inset, inset, w - inset, h - inset)
             canvas.drawRoundRect(r, dp(10f), dp(10f), fill)
-            // 3 x 4 little "icons"; the lower the row, the more Stagger shifts it
+            // 3 x 4 little "icons"; Cascade moves / shrinks them one by one
             val cols = 3
             val rows = 4
             val padX = dp(12f)
             val padY = dp(14f)
             val cw = (w - 2 * padX) / cols
             val ch = (h - 2 * padY) / rows
-            val s = minOf(cw, ch) * 0.62f
+            val s0 = minOf(cw, ch) * 0.62f
             for (y in 0 until rows) {
-                val shift = rowShift * (y / (rows - 1f))
                 for (x in 0 until cols) {
-                    val cx = padX + cw * (x + 0.5f) + shift
+                    var cx = padX + cw * (x + 0.5f)
                     val cy = padY + ch * (y + 0.5f)
+                    var s = s0
+                    if (kidsOn) {
+                        WorkspaceFx.kid(kidO, w, (y + 0.5f) / rows, (x + 0.5f) / cols, k)
+                        cx += k[0]
+                        s *= k[1]
+                    }
                     canvas.drawRoundRect(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2, s * 0.3f, s * 0.3f, dot)
                 }
             }
