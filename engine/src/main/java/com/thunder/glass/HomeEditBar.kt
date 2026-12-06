@@ -112,6 +112,8 @@ internal class HomeEditBar private constructor(
     private var wsTy = 0f
     private var recedeP = 0f // 0..1 how far the edit-mode "step back" is
     private var pagesP = 0f // 0..1 extra step back while the page cards are open (cards must not cover the icons)
+    private var pagesScale = PAGES_SCALE // workspace size with the cards open: measured so it ends PAGES_GAP above the cards
+    private var pagesLift = 0f // px the workspace moves up with the cards open (keeps its top edge where it was)
     private var dim = 0
 
     // "x" badges on the icons while the bar is open
@@ -389,7 +391,7 @@ internal class HomeEditBar private constructor(
                             ws.scaleX = tx
                             ws.scaleY = ty
                         }
-                        val tty = wsTy - dp(PAGES_LIFT) * pagesP
+                        val tty = wsTy - pagesLift * pagesP
                         if (abs(ws.translationY - tty) > 0.5f) ws.translationY = tty
                     }
                 }
@@ -612,7 +614,7 @@ internal class HomeEditBar private constructor(
     }
 
     /** Scale of the stepped-back workspace at full edit mode: a bit more while the page cards are open. */
-    private fun wsFactor() = RECEDE_SCALE + (PAGES_SCALE - RECEDE_SCALE) * pagesP
+    private fun wsFactor() = RECEDE_SCALE + (pagesScale - RECEDE_SCALE) * pagesP
 
     private fun applyWorkspace() {
         val ws = workspace ?: return
@@ -620,7 +622,7 @@ internal class HomeEditBar private constructor(
         val f = wsFactor()
         ws.scaleX = wsScaleX + (wsScaleX * f - wsScaleX) * p
         ws.scaleY = wsScaleY + (wsScaleY * f - wsScaleY) * p
-        ws.translationY = wsTy - dp(PAGES_LIFT) * pagesP * p
+        ws.translationY = wsTy - pagesLift * pagesP * p
     }
 
     /** Closes the bar. [animated] false = instant (used when the activity pauses). */
@@ -1128,6 +1130,7 @@ internal class HomeEditBar private constructor(
             return
         }
         pagesMode = true
+        pagesLift = dp(PAGES_LIFT)
         val scroll = HorizontalScrollView(activity).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -1157,12 +1160,41 @@ internal class HomeEditBar private constructor(
                 .apply { bottomMargin = barBottom; marginStart = dpi(10f); marginEnd = dpi(10f) }
         )
         GlassEngine.attach(scroll, PrefKeys.POPUP)
+        // as soon as the cards are laid out: shrink the home screen so its bottom edge sits PAGES_GAP above them
+        scroll.viewTreeObserver.addOnGlobalLayoutListener(object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                if (scroll.height <= 0) return
+                try {
+                    scroll.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                } catch (_: Throwable) {
+                }
+                Guard.run(TAG, Unit) { fitWorkspaceAboveCards(scroll) }
+            }
+        })
         panel = scroll
         panelRow = holder
         fillPanel()
         animatePages(true) { }
         handler.removeCallbacks(pagesTicker)
         handler.postDelayed(pagesTicker, 220L)
+    }
+
+    /** Home screen as one card above the page cards: top edge stays, bottom edge ends [PAGES_GAP] dp over the cards. */
+    private fun fitWorkspaceAboveCards(sheet: View) {
+        val ws = workspace ?: return
+        val r = root ?: return
+        val parent = ws.parent as? View ?: return
+        if (ws.height <= 0 || r.height <= 0) return
+        val pl = IntArray(2)
+        parent.getLocationOnScreen(pl)
+        val rl = IntArray(2)
+        r.getLocationOnScreen(rl)
+        val wsTop = pl[1] + ws.top + wsTy
+        val sheetTop = rl[1] + r.height - barBottom - sheet.height
+        val s = ((sheetTop - dp(PAGES_GAP) - wsTop) / ws.height).coerceIn(0.55f, 0.97f) / wsScaleY
+        pagesScale = s
+        pagesLift = ws.pivotY * (1f - s * wsScaleY) // wsScaleY is 1 on the stock launcher
+        applyWorkspace()
     }
 
     private fun hidePages() {
@@ -2110,7 +2142,8 @@ internal class HomeEditBar private constructor(
         private const val RECEDE_SCALE = 0.93f
         private const val RECEDE_DIM = 0.14f
         private const val PAGES_SCALE = 0.85f // workspace size while the page cards are open (tune: smaller = more room)
-        private const val PAGES_LIFT = 34f // dp the workspace moves up while the page cards are open
+        private const val PAGES_LIFT = 34f // dp, only used until the real size is measured
+        private const val PAGES_GAP = 10f // dp between the shrunken home screen and the page cards
         private const val CARD_IDLE_SCALE = 0.94f
 
         // x badges
@@ -2183,9 +2216,11 @@ internal class HomeEditBar private constructor(
          */
         fun moveToDefaultPage(activity: Activity, intent: Intent?) {
             if (intent == null || Intent.ACTION_MAIN != intent.action) return
+            GlassLog.i("default page: MAIN intent seen")
             val broughtToFront = (intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT) == Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT
             if (!activity.hasWindowFocus() || broughtToFront) return
             val id = defaultScreenId(activity)
+            GlassLog.i("default page: Home intent, saved screen id=$id focus=${activity.hasWindowFocus()} flags=${intent.flags}")
             if (id < 0) return
             val ws = activity.call("getWorkspace") as? View ?: return
             // The launcher is already scrolling to its first page when this runs, so getCurrentPage() still reports the OLD
@@ -2196,6 +2231,7 @@ internal class HomeEditBar private constructor(
                     val idx = (ws.call("getPageIndexForScreenId", id) as? Int) ?: -1
                     if (idx >= 0) {
                         val next = (ws.call("getNextPage") as? Int) ?: (ws.call("getCurrentPage") as? Int) ?: -1
+                        GlassLog.i("default page: target index=$idx, scrolling to=$next")
                         if (next != idx) ws.call("snapToPage", idx)
                     }
                 }
