@@ -31,6 +31,7 @@ import com.thunder.glass.internal.GlassLog
 internal class EditConfirmDialog private constructor(
     private val activity: Activity,
     private val title: String,
+    private val name: String,
     private val message: String,
     private val icon: Drawable?,
     private val confirmLabel: String,
@@ -56,39 +57,38 @@ internal class EditConfirmDialog private constructor(
         GlassEngine.init(activity)
 
         val primary = if (night) Color.WHITE else Color.rgb(27, 28, 32)
-        val secondary = if (night) Color.argb(184, 255, 255, 255) else Color.argb(160, 27, 28, 32)
+        val secondary = if (night) Color.argb(184, 255, 255, 255) else Color.argb(150, 27, 28, 32)
+        val accent = try {
+            activity.getColor(if (night) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
+        } catch (_: Throwable) {
+            Color.rgb(36, 112, 235)
+        }
+        val navBottom = decor.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.systemBars())?.bottom ?: 0
 
         val rootView = FrameLayout(activity).apply {
             isClickable = true // eats every touch while open
             setBackgroundColor(Color.argb(0, 0, 0, 0))
-            setOnClickListener { dismiss(true) } // tap outside the card = cancel
+            setOnClickListener { dismiss(true) } // tap outside the sheet = cancel
         }
 
+        // bottom sheet like the OEM (ColorOS) uninstall sheet: title, app row, two pill buttons
         val cardView = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            isClickable = true // taps on the card itself must not reach the root
-            setPadding(dpi(22f), dpi(24f), dpi(22f), dpi(18f))
+            isClickable = true // taps on the sheet itself must not reach the root
+            setPadding(dpi(22f), dpi(24f), dpi(22f), dpi(20f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(30f)
-                setColor(if (night) Color.argb(150, 26, 28, 34) else Color.argb(176, 250, 250, 253))
+                cornerRadius = dp(34f)
+                setColor(if (night) Color.argb(158, 28, 30, 36) else Color.argb(184, 250, 250, 253))
             }
         }
         GlassEngine.attach(cardView, PrefKeys.POPUP, 1.3f)
 
-        if (icon != null) {
-            val img = ImageView(activity).apply {
-                setImageDrawable(icon)
-                scaleType = ImageView.ScaleType.FIT_CENTER
-            }
-            cardView.addView(img, LinearLayout.LayoutParams(dpi(56f), dpi(56f)).apply { bottomMargin = dpi(12f) })
-        }
         cardView.addView(
             TextView(activity).apply {
                 text = title
                 setTextColor(primary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
                 typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
                 gravity = Gravity.CENTER
                 maxLines = 2
@@ -96,26 +96,55 @@ internal class EditConfirmDialog private constructor(
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         )
+
+        val appRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        if (icon != null) {
+            appRow.addView(
+                ImageView(activity).apply {
+                    setImageDrawable(icon)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                },
+                LinearLayout.LayoutParams(dpi(44f), dpi(44f)).apply { marginEnd = dpi(14f) }
+            )
+        }
+        val texts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(
+            TextView(activity).apply {
+                text = name
+                setTextColor(primary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+        )
         if (message.isNotEmpty()) {
-            cardView.addView(
+            texts.addView(
                 TextView(activity).apply {
                     text = message
                     setTextColor(secondary)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    .apply { topMargin = dpi(8f) }
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dpi(2f) }
             )
         }
+        appRow.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        cardView.addView(
+            appRow,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dpi(22f); marginStart = dpi(4f) }
+        )
 
         val buttons = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         buttons.addView(
-            pill(cancelLabel, primary, if (night) Color.argb(46, 255, 255, 255) else Color.argb(24, 0, 0, 0)) { dismiss(true) },
-            LinearLayout.LayoutParams(0, dpi(46f), 1f)
+            pill(cancelLabel, accent, Color.argb(if (night) 52 else 38, Color.red(accent), Color.green(accent), Color.blue(accent))) { dismiss(true) },
+            LinearLayout.LayoutParams(0, dpi(48f), 1f)
         )
         buttons.addView(
-            pill(confirmLabel, Color.WHITE, Color.rgb(229, 72, 77)) {
+            pill(confirmLabel, Color.WHITE, Color.rgb(255, 69, 58)) {
                 dismiss(true)
                 try {
                     onConfirm()
@@ -123,16 +152,19 @@ internal class EditConfirmDialog private constructor(
                     GlassLog.e("edit confirm action failed", t)
                 }
             },
-            LinearLayout.LayoutParams(0, dpi(46f), 1f).apply { marginStart = dpi(10f) }
+            LinearLayout.LayoutParams(0, dpi(48f), 1f).apply { marginStart = dpi(12f) }
         )
         cardView.addView(
             buttons,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dpi(20f) }
+                .apply { topMargin = dpi(26f) }
         )
 
-        val width = minOf(dpi(320f), decor.width - dpi(56f))
-        rootView.addView(cardView, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        rootView.addView(
+            cardView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+                .apply { marginStart = dpi(12f); marginEnd = dpi(12f); bottomMargin = navBottom + dpi(14f) }
+        )
         decor.addView(rootView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         root = rootView
         card = cardView
@@ -144,17 +176,14 @@ internal class EditConfirmDialog private constructor(
         } catch (_: Throwable) {
         }
 
-        // spring in
+        // slide up from the bottom with a tiny overshoot, scrim fades in
         cardView.alpha = 0f
-        cardView.scaleX = 0.86f
-        cardView.scaleY = 0.86f
-        rootView.animate().cancel()
-        val spring = OvershootInterpolator(1.4f)
-        cardView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(340).setInterpolator(spring).start()
+        cardView.translationY = dp(SLIDE_DP)
+        cardView.animate().alpha(1f).translationY(0f).setDuration(420).setInterpolator(OvershootInterpolator(0.8f)).start()
         android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 260
+            duration = 280
             interpolator = DecelerateInterpolator()
-            addUpdateListener { rootView.setBackgroundColor(Color.argb((it.animatedFraction * 96f).toInt(), 0, 0, 0)) }
+            addUpdateListener { rootView.setBackgroundColor(Color.argb((it.animatedFraction * 100f).toInt(), 0, 0, 0)) }
             start()
         }
         return true
@@ -206,10 +235,10 @@ internal class EditConfirmDialog private constructor(
             return
         }
         r.isClickable = false
-        c.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f).setDuration(160).setInterpolator(AccelerateInterpolator()).start()
+        c.animate().alpha(0f).translationY(dp(SLIDE_DP)).setDuration(240).setInterpolator(AccelerateInterpolator(1.3f)).start()
         val from = Color.alpha((r.background as? android.graphics.drawable.ColorDrawable)?.color ?: 0)
         android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 180
+            duration = 220
             addUpdateListener { r.setBackgroundColor(Color.argb((from * (1f - it.animatedFraction)).toInt(), 0, 0, 0)) }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(a: android.animation.Animator) = remove()
@@ -226,9 +255,12 @@ internal class EditConfirmDialog private constructor(
 
         fun isShowing(): Boolean = current != null
 
+        private const val SLIDE_DP = 420f
+
         fun show(
             activity: Activity,
             title: String,
+            name: String,
             message: String,
             icon: Drawable?,
             confirmLabel: String,
@@ -236,7 +268,7 @@ internal class EditConfirmDialog private constructor(
             onConfirm: () -> Unit
         ): Boolean {
             current?.dismiss(false)
-            val d = EditConfirmDialog(activity, title, message, icon, confirmLabel, cancelLabel, onConfirm)
+            val d = EditConfirmDialog(activity, title, name, message, icon, confirmLabel, cancelLabel, onConfirm)
             val ok = try {
                 d.build()
             } catch (t: Throwable) {

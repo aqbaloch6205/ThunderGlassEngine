@@ -140,6 +140,8 @@ internal class HomeEditBar private constructor(
     }
     private var dragging = false
     private var barShown = true
+    private var driveScale = true // the entrance animation owns the workspace scale
+    private var enforcer: android.view.ViewTreeObserver.OnPreDrawListener? = null
     private val returnBar = Runnable { if (!closing && !dragging) animateBar(true) }
 
     private fun dp(v: Float) = v * density
@@ -285,10 +287,18 @@ internal class HomeEditBar private constructor(
         renderShow(0f)
         refreshBadges()
         handler.postDelayed(ticker, 450L)
+        installEnforcer()
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = total.toLong()
             interpolator = LinearInterpolator()
             addUpdateListener { renderShow(it.animatedFraction * total) }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: Animator) {
+                    driveScale = false
+                    if (animator === a) animator = null
+                }
+                override fun onAnimationCancel(a: Animator) { driveScale = false }
+            })
             start()
         }
     }
@@ -311,6 +321,50 @@ internal class HomeEditBar private constructor(
             val s = START_SCALE + (1f - START_SCALE) * move
             c.scaleX = s
             c.scaleY = s
+        }
+    }
+
+    /**
+     * The launcher resets the dock and the workspace scale itself (after a drag, a state change...). While the bar is open
+     * the edit-mode look is therefore re-applied before every frame: workspace stepped back, dock away.
+     */
+    private fun installEnforcer() {
+        val vto = root?.viewTreeObserver ?: return
+        val l = android.view.ViewTreeObserver.OnPreDrawListener {
+            if (!closing) {
+                workspace?.let { ws ->
+                    if (!driveScale) {
+                        val tx = wsScaleX * RECEDE_SCALE
+                        val ty = wsScaleY * RECEDE_SCALE
+                        if (abs(ws.scaleX - tx) > 0.002f || abs(ws.scaleY - ty) > 0.002f) {
+                            ws.scaleX = tx
+                            ws.scaleY = ty
+                        }
+                    }
+                }
+                if (barShown && !dragging && animator == null) {
+                    hotseat?.let { h ->
+                        if (h.visibility != View.INVISIBLE || h.alpha != 0f) {
+                            h.alpha = 0f
+                            h.translationY = hotTy + hotSlide
+                            h.visibility = View.INVISIBLE
+                        }
+                    }
+                }
+            }
+            true
+        }
+        enforcer = l
+        vto.addOnPreDrawListener(l)
+    }
+
+    private fun removeEnforcer() {
+        val l = enforcer ?: return
+        enforcer = null
+        try {
+            val vto = root?.viewTreeObserver
+            if (vto != null && vto.isAlive) vto.removeOnPreDrawListener(l)
+        } catch (_: Throwable) {
         }
     }
 
@@ -378,7 +432,7 @@ internal class HomeEditBar private constructor(
             override fun onAnimationCancel(a: Animator) { cancelled = true }
             override fun onAnimationEnd(a: Animator) {
                 if (cancelled) return
-                animator = null
+                if (animator === a) animator = null
                 if (show) hotseat?.visibility = View.INVISIBLE else cells.forEach { it.visibility = View.INVISIBLE }
             }
         })
@@ -471,6 +525,7 @@ internal class HomeEditBar private constructor(
         }
         handler.removeCallbacks(ticker)
         handler.removeCallbacks(returnBar)
+        removeEnforcer()
         EditConfirmDialog.dismissCurrent(false)
         badges.forEach { (v, d) -> try { v.overlay.remove(d) } catch (_: Throwable) { } }
         badges.clear()
@@ -944,8 +999,8 @@ internal class HomeEditBar private constructor(
         if (isFolder(info)) askDeleteFolder(v, info, label) else askRemoveApp(v, info, label)
     }
 
-    private fun confirm(title: String, message: String, icon: Drawable?, confirmLabel: String, action: () -> Unit) {
-        if (!EditConfirmDialog.show(activity, title, message, icon, confirmLabel, "Cancel", action)) action()
+    private fun confirm(title: String, name: String, message: String, icon: Drawable?, confirmLabel: String, action: () -> Unit) {
+        if (!EditConfirmDialog.show(activity, title, name, message, icon, confirmLabel, "Cancel", action)) action()
     }
 
     // ---- app: uninstall (or remove from Home when it can't be uninstalled)
@@ -956,26 +1011,13 @@ internal class HomeEditBar private constructor(
         val pkg = (info.call("getTargetPackage") as? String)
             ?: (info.call("getTargetComponent") as? ComponentName)?.packageName
         val icon = (v as? TextView)?.compoundDrawablesRelative?.getOrNull(1)?.constantState?.newDrawable()?.mutate()
-        val name = label.ifEmpty { "this app" }
+        val name = label.ifEmpty { "App" }
         if (type == 0 && pkg != null && canUninstall(pkg)) {
-            confirm("Uninstall $name?", "The app and its data will be deleted from your phone.", icon, "Uninstall") {
-                // system launcher with DELETE_PACKAGES = no second dialog: shrink the icon at once, bring it back if it fails
-                val direct = activity.checkSelfPermission("android.permission.DELETE_PACKAGES") ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-                if (direct) {
-                    v.animate().cancel()
-                    v.animate().scaleX(0.1f).scaleY(0.1f).alpha(0f).setDuration(240).setInterpolator(AccelerateInterpolator(1.4f)).start()
-                }
-                uninstall(pkg, user) {
-                    if (direct) {
-                        v.animate().cancel()
-                        v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220).setInterpolator(OvershootInterpolator(1.6f)).start()
-                    }
-                }
-            }
+            // the system's own uninstall sheet is already the OEM look: no second dialog of ours
+            deleteIntent(pkg, user)
         } else {
             val msg = if (type == 0) "It is a system app, so it stays in the app drawer." else "This shortcut will be removed."
-            confirm("Remove $name from Home screen?", msg, icon, "Remove") { removeFromHome(v, info) }
+            confirm("Remove from Home screen?", name, msg, icon, "Remove") { removeFromHome(v, info) }
         }
     }
 
@@ -996,11 +1038,13 @@ internal class HomeEditBar private constructor(
             deleteIntent(pkg, user)
             return
         }
+        GlassLog.i("home edit bar: uninstall $pkg DELETE_PACKAGES=" + activity.checkSelfPermission("android.permission.DELETE_PACKAGES"))
         try {
             val action = "com.thunder.glass.UNINSTALL_RESULT.$pkg"
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) {
                     val status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+                    GlassLog.i("home edit bar: uninstall status=$status " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
                     if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                         val confirmIntent = i.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                         onFail() // the system asks the user itself, the icon stays until it is really gone
@@ -1055,7 +1099,7 @@ internal class HomeEditBar private constructor(
         val count = (info.call("getContents") as? List<*>)?.size ?: 0
         val name = label.ifEmpty { "folder" }
         val msg = if (count > 0) "The $count ${if (count == 1) "app" else "apps"} inside will go back to your Home screen." else "This empty folder will be removed."
-        confirm("Delete folder “$name”?", msg, null, "Delete") { deleteFolder(v, info) }
+        confirm("Delete this folder?", name, msg, null, "Delete") { deleteFolder(v, info) }
     }
 
     private fun deleteFolder(v: View, info: Any) {
