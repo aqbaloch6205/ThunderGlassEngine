@@ -109,6 +109,9 @@ internal class HomeEditBar private constructor(
     private var workspace: View? = null
     private var wsScaleX = 1f
     private var wsScaleY = 1f
+    private var wsTy = 0f
+    private var recedeP = 0f // 0..1 how far the edit-mode "step back" is
+    private var pagesP = 0f // 0..1 extra step back while the page cards are open (cards must not cover the icons)
     private var dim = 0
 
     // "x" badges on the icons while the bar is open
@@ -135,6 +138,7 @@ internal class HomeEditBar private constructor(
 
     // tap tracking
     private var tracking = false
+    private var panelSwipe = false // the touch began on the page cards panel
     private var downX = 0f
     private var downY = 0f
     private val slop = ViewConfiguration.get(activity).scaledTouchSlop.toFloat()
@@ -225,7 +229,7 @@ internal class HomeEditBar private constructor(
         }
 
         workspace = activity.call("getWorkspace") as? View
-        workspace?.let { wsScaleX = it.scaleX; wsScaleY = it.scaleY }
+        workspace?.let { wsScaleX = it.scaleX; wsScaleY = it.scaleY; wsTy = it.translationY }
 
         if (hideRemove) {
             dropBar = activity.call("getDropTargetBar") as? View
@@ -304,6 +308,15 @@ internal class HomeEditBar private constructor(
         return cell
     }
 
+    /** Press feedback for the page cards' controls; never consumes the touch. */
+    private fun springTouch(v: View, e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> press(v, true)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> press(v, false)
+        }
+        return false
+    }
+
     /** Springy press: the disc shrinks fast and pops back with a little overshoot. */
     private fun press(v: View, down: Boolean) {
         v.animate().cancel()
@@ -370,12 +383,14 @@ internal class HomeEditBar private constructor(
             if (!closing) {
                 workspace?.let { ws ->
                     if (!driveScale) {
-                        val tx = wsScaleX * RECEDE_SCALE
-                        val ty = wsScaleY * RECEDE_SCALE
+                        val tx = wsScaleX * wsFactor()
+                        val ty = wsScaleY * wsFactor()
                         if (abs(ws.scaleX - tx) > 0.002f || abs(ws.scaleY - ty) > 0.002f) {
                             ws.scaleX = tx
                             ws.scaleY = ty
                         }
+                        val tty = wsTy - dp(PAGES_LIFT) * pagesP
+                        if (abs(ws.translationY - tty) > 0.5f) ws.translationY = tty
                     }
                 }
                 if (!driveScale) applyPageHighlight(1f)
@@ -589,13 +604,23 @@ internal class HomeEditBar private constructor(
 
     /** [p] 0 = home screen as it was, 1 = stepped back (workspace [RECEDE_SCALE], dim [RECEDE_DIM]). */
     private fun setRecede(p: Float) {
-        workspace?.let {
-            it.scaleX = wsScaleX + (wsScaleX * RECEDE_SCALE - wsScaleX) * p
-            it.scaleY = wsScaleY + (wsScaleY * RECEDE_SCALE - wsScaleY) * p
-        }
+        recedeP = p
+        applyWorkspace()
         dim = (RECEDE_DIM * 255f * p).toInt().coerceIn(0, 255)
         root?.setBackgroundColor(Color.argb(dim, 0, 0, 0))
         applyPageHighlight(p.coerceIn(0f, 1f))
+    }
+
+    /** Scale of the stepped-back workspace at full edit mode: a bit more while the page cards are open. */
+    private fun wsFactor() = RECEDE_SCALE + (PAGES_SCALE - RECEDE_SCALE) * pagesP
+
+    private fun applyWorkspace() {
+        val ws = workspace ?: return
+        val p = recedeP
+        val f = wsFactor()
+        ws.scaleX = wsScaleX + (wsScaleX * f - wsScaleX) * p
+        ws.scaleY = wsScaleY + (wsScaleY * f - wsScaleY) * p
+        ws.translationY = wsTy - dp(PAGES_LIFT) * pagesP * p
     }
 
     /** Closes the bar. [animated] false = instant (used when the activity pauses). */
@@ -605,6 +630,7 @@ internal class HomeEditBar private constructor(
             return
         }
         closing = true
+        refreshBackGesture()
         handler.removeCallbacks(longPress)
         handler.removeCallbacks(returnBar)
         handler.removeCallbacks(pagesTicker)
@@ -627,7 +653,8 @@ internal class HomeEditBar private constructor(
         val hA = hotseat?.alpha ?: 0f
         val hT = hotseat?.translationY ?: 0f
         val bp0 = badgeP
-        val rStart = if (RECEDE_SCALE == 1f) 0f else ((workspace?.scaleX ?: wsScaleX) / wsScaleX - 1f) / (RECEDE_SCALE - 1f)
+        val rStart = recedeP
+        val pg0 = pagesP
         hotseat?.visibility = hotVis // it must be drawable again before it fades back in
 
         val total = maxOf(LEAVE_MS + LEAVE_STAGGER * (n - 1), HOT_BACK_DELAY + HOT_BACK_MS, RECEDE_BACK_MS)
@@ -637,7 +664,9 @@ internal class HomeEditBar private constructor(
             addUpdateListener {
                 val ms = it.animatedFraction * total
                 setBadgeP(bp0 * (1f - LEAVE.getInterpolation((ms / BADGE_OUT_MS).coerceIn(0f, 1f))))
-                setRecede(rStart * (1f - RECEDE_BACK.getInterpolation((ms / RECEDE_BACK_MS).coerceIn(0f, 1f))))
+                val back = RECEDE_BACK.getInterpolation((ms / RECEDE_BACK_MS).coerceIn(0f, 1f))
+                pagesP = pg0 * (1f - back)
+                setRecede(rStart * (1f - back))
                 cells.forEachIndexed { i, c ->
                     // the last button leaves first, so it reads as the reverse of the entrance
                     val local = ((ms - (n - 1 - i) * LEAVE_STAGGER) / LEAVE_MS).coerceIn(0f, 1f)
@@ -668,6 +697,8 @@ internal class HomeEditBar private constructor(
         if (finished) return
         finished = true
         closing = true
+        pagesP = 0f
+        refreshBackGesture()
         handler.removeCallbacks(longPress)
         animator?.cancel()
         animator = null
@@ -698,6 +729,7 @@ internal class HomeEditBar private constructor(
         workspace?.let {
             it.scaleX = wsScaleX
             it.scaleY = wsScaleY
+            it.translationY = wsTy
         }
         workspace = null
         removeWindowHooks()
@@ -934,6 +966,18 @@ internal class HomeEditBar private constructor(
         }
     }
 
+    /** A page card (buttons, preview, name) is under this point. */
+    private fun overCard(rawX: Float, rawY: Float): Boolean {
+        val h = panelRow ?: return false
+        val loc = IntArray(2)
+        for (i in 0 until h.childCount) {
+            val c = h.getChildAt(i)
+            c.getLocationOnScreen(loc)
+            if (rawX >= loc[0] && rawX <= loc[0] + c.width && rawY >= loc[1] && rawY <= loc[1] + c.height) return true
+        }
+        return false
+    }
+
     private fun insideBar(rawX: Float, rawY: Float): Boolean {
         if (!barShown) return false
         val r: View = (if (pagesMode) panel else row) ?: return false
@@ -958,26 +1002,38 @@ internal class HomeEditBar private constructor(
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 handler.removeCallbacks(longPress)
-                tracking = !insideBar(e.rawX, e.rawY)
+                val inBar = insideBar(e.rawX, e.rawY)
+                panelSwipe = inBar && pagesMode
+                // page cards open: the empty space between / around the cards counts as free space (tap = close the cards)
+                tracking = !inBar || (pagesMode && !overCard(e.rawX, e.rawY))
+                downX = e.rawX
+                downY = e.rawY
                 if (tracking) {
-                    downX = e.rawX
-                    downY = e.rawY
                     reShown = false
                     // a little after the launcher's own long-press, which would just call show() again on empty space
-                    handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong() + 150L)
+                    if (!inBar) handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong() + 150L)
                 }
             }
-            MotionEvent.ACTION_MOVE -> if (tracking) {
+            MotionEvent.ACTION_MOVE -> {
                 val dx = e.rawX - downX
                 val dy = e.rawY - downY
-                if (hypot(dx, dy) > slop) {
+                // swipe down on the page cards (like the OEM sheet) closes just the cards
+                if (panelSwipe && pagesMode && dy > slop * 2f && dy > abs(dx) * 1.6f) {
+                    panelSwipe = false
+                    tracking = false
+                    handler.removeCallbacks(longPress)
+                    hidePages()
+                } else if (tracking && hypot(dx, dy) > slop) {
                     handler.removeCallbacks(longPress)
                     tracking = false
-                    if (abs(dy) > abs(dx)) dismiss(true)
+                    if (abs(dy) > abs(dx)) {
+                        if (pagesMode && dy > 0f) hidePages() else dismiss(true)
+                    }
                 }
             }
             MotionEvent.ACTION_UP -> {
                 handler.removeCallbacks(longPress)
+                panelSwipe = false
                 if (tracking) {
                     tracking = false
                     if (!reShown) onOutsideTap()
@@ -985,6 +1041,7 @@ internal class HomeEditBar private constructor(
             }
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
                 handler.removeCallbacks(longPress)
+                panelSwipe = false
                 tracking = false
             }
         }
@@ -1001,7 +1058,7 @@ internal class HomeEditBar private constructor(
     private var screenWpx = 0
     private var selected = -1
 
-    private class Card(val index: Int, val thumb: PageThumb, val label: TextView)
+    private class Card(val index: Int, val thumb: PageThumb, val label: TextView, val root: View)
 
     private val cards = ArrayList<Card>()
     private val pagesTicker = object : Runnable {
@@ -1013,6 +1070,18 @@ internal class HomeEditBar private constructor(
     }
 
     private fun toast(msg: String) = Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+
+    /**
+     * The launcher turns the system Back gesture off on the plain home screen (shouldDisableBackGesture, a gesture exclusion
+     * on both edges) because it has nothing to go back from. The edit bar is not one of its views, so ask it to re-evaluate
+     * (the smali hook answers "allowed" while the bar is open).
+     */
+    private fun refreshBackGesture() {
+        try {
+            activity.call("updateDisallowBack")
+        } catch (_: Throwable) {
+        }
+    }
 
     private fun onBack() {
         if (pagesMode) hidePages() else dismiss(true)
@@ -1066,6 +1135,14 @@ internal class HomeEditBar private constructor(
             clipChildren = false
             clipToPadding = false
             alpha = 0f
+            // floating rounded glass sheet behind the cards (live glass is attached below)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(30f)
+                setColor(if (night) Color.argb(44, 255, 255, 255) else Color.argb(66, 36, 40, 52))
+                setStroke(dpi(1f), Color.argb(56, 255, 255, 255))
+            }
+            setPadding(0, dpi(14f), 0, dpi(12f))
         }
         val holder = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1077,8 +1154,9 @@ internal class HomeEditBar private constructor(
         rootView.addView(
             scroll,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
-                .apply { bottomMargin = barBottom }
+                .apply { bottomMargin = barBottom; marginStart = dpi(10f); marginEnd = dpi(10f) }
         )
+        GlassEngine.attach(scroll, PrefKeys.POPUP)
         panel = scroll
         panelRow = holder
         fillPanel()
@@ -1108,6 +1186,7 @@ internal class HomeEditBar private constructor(
         val rTy = r.translationY
         val p0 = p.alpha
         val pTy = if (toPages) dp(44f) else p.translationY
+        val pg0 = pagesP
         r.visibility = View.VISIBLE
         p.visibility = View.VISIBLE
         val a = ValueAnimator.ofFloat(0f, 1f)
@@ -1115,6 +1194,8 @@ internal class HomeEditBar private constructor(
         a.interpolator = LinearInterpolator()
         a.addUpdateListener {
             val t = it.animatedFraction
+            pagesP = if (toPages) pg0 + (1f - pg0) * RECEDE.getInterpolation(t) else pg0 * (1f - RECEDE_BACK.getInterpolation(t))
+            applyWorkspace()
             if (toPages) {
                 r.alpha = r0 * (1f - (t * 2.2f).coerceAtMost(1f))
                 r.translationY = rTy + (dp(18f) - rTy) * LEAVE.getInterpolation(t)
@@ -1185,6 +1266,7 @@ internal class HomeEditBar private constructor(
             background = if (isDefault) disc(BLUE) else greyDisc()
             isClickable = true
             setOnClickListener { setDefaultPage(index) }
+            setOnTouchListener { v, ev -> springTouch(v, ev) }
         }
         val close = ImageView(activity).apply {
             scaleType = ImageView.ScaleType.CENTER
@@ -1192,6 +1274,7 @@ internal class HomeEditBar private constructor(
             background = greyDisc()
             isClickable = true
             setOnClickListener { askRemovePageAt(index) }
+            setOnTouchListener { v, ev -> springTouch(v, ev) }
         }
         top.addView(home, LinearLayout.LayoutParams(btn, btn))
         top.addView(close, LinearLayout.LayoutParams(btn, btn).apply { marginStart = dpi(8f) })
@@ -1200,6 +1283,7 @@ internal class HomeEditBar private constructor(
         val thumb = PageThumb(page).apply {
             isClickable = true
             setOnClickListener { goToPage(index) }
+            setOnTouchListener { v, ev -> springTouch(v, ev) }
         }
         card.addView(thumb, LinearLayout.LayoutParams(w, h))
 
@@ -1212,7 +1296,7 @@ internal class HomeEditBar private constructor(
             setShadowLayer(dp(3f), 0f, dp(1f), Color.argb(120, 0, 0, 0))
         }
         card.addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(8f) })
-        cards += Card(index, thumb, label)
+        cards += Card(index, thumb, label, card)
         return card
     }
 
@@ -1222,6 +1306,7 @@ internal class HomeEditBar private constructor(
             gravity = Gravity.CENTER_HORIZONTAL
             isClickable = true
             setOnClickListener { addPage() }
+            setOnTouchListener { v, ev -> springTouch(v, ev) }
         }
         val btn = dpi(32f)
         card.addView(View(activity), LinearLayout.LayoutParams(btn, btn).apply { bottomMargin = dpi(8f) }) // same height as the others' buttons
@@ -1257,22 +1342,46 @@ internal class HomeEditBar private constructor(
     private fun syncSelection() {
         val cur = pageIndex()
         if (cur == selected) return
+        val first = selected < 0
         selected = cur
+        applySelection(cur, !first)
+    }
+
+    /** The page on screen: blue frame + bold blue name + full size; the others sit a little smaller. Centred in the strip. */
+    private fun applySelection(cur: Int, animate: Boolean) {
         cards.forEach {
             val on = it.index == cur
             it.thumb.current = on
             it.label.setTextColor(if (on) BLUE_TEXT else Color.WHITE)
+            it.label.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            val sc = if (on) 1f else CARD_IDLE_SCALE
+            it.root.animate().cancel()
+            if (animate) it.root.animate().scaleX(sc).scaleY(sc).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
+            else { it.root.scaleX = sc; it.root.scaleY = sc }
+        }
+        centerOn(cur, animate)
+    }
+
+    private fun centerOn(index: Int, animate: Boolean) {
+        val sv = panel ?: return
+        val holder = panelRow ?: return
+        sv.post {
+            val c = holder.getChildAt(index)
+            if (c != null) {
+                val target = (holder.left + c.left + c.width / 2 - sv.width / 2).coerceAtLeast(0)
+                if (animate) sv.smoothScrollTo(target, 0) else sv.scrollTo(target, 0)
+            }
         }
     }
 
     private fun goToPage(index: Int) {
         workspace.call("snapToPage", index)
         selected = index
-        cards.forEach {
-            val on = it.index == index
-            it.thumb.current = on
-            it.label.setTextColor(if (on) BLUE_TEXT else Color.WHITE)
+        try {
+            activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        } catch (_: Throwable) {
         }
+        applySelection(index, true)
     }
 
     /** Small drawn preview of a workspace page: the real icons at their cells, folders / widgets as soft tiles. */
@@ -1288,6 +1397,12 @@ internal class HomeEditBar private constructor(
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val chip = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val box = RectF()
+
+        override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+            fill.shader = android.graphics.LinearGradient(
+                0f, 0f, 0f, h.toFloat(), Color.argb(80, 255, 255, 255), Color.argb(34, 255, 255, 255), android.graphics.Shader.TileMode.CLAMP
+            )
+        }
 
         init {
             gx = ((page.call("getCountX") as? Int) ?: 4).coerceAtLeast(1)
@@ -1315,8 +1430,8 @@ internal class HomeEditBar private constructor(
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat()
             val h = height.toFloat()
-            val r = dp(14f)
-            val half = dp(1.4f)
+            val r = dp(16f)
+            val half = dp(3f)
             box.set(half, half, w - half, h - half)
             canvas.drawRoundRect(box, r, r, fill)
             val pad = dp(7f)
@@ -1356,8 +1471,13 @@ internal class HomeEditBar private constructor(
                     }
                 }
             }
-            line.strokeWidth = if (current) dp(2.6f) else dp(1f)
-            line.color = if (current) BLUE else Color.argb(80, 255, 255, 255)
+            if (current) {
+                line.strokeWidth = dp(6f)
+                line.color = Color.argb(64, 66, 133, 244)
+                canvas.drawRoundRect(box, r, r, line)
+            }
+            line.strokeWidth = if (current) dp(2.4f) else dp(1f)
+            line.color = if (current) BLUE else Color.argb(84, 255, 255, 255)
             canvas.drawRoundRect(box, r, r, line)
         }
     }
@@ -1989,6 +2109,9 @@ internal class HomeEditBar private constructor(
         private const val RECEDE_BACK_MS = 320f
         private const val RECEDE_SCALE = 0.93f
         private const val RECEDE_DIM = 0.14f
+        private const val PAGES_SCALE = 0.85f // workspace size while the page cards are open (tune: smaller = more room)
+        private const val PAGES_LIFT = 34f // dp the workspace moves up while the page cards are open
+        private const val CARD_IDLE_SCALE = 0.94f
 
         // x badges
         private const val BADGE_DELAY = 200f
@@ -2044,6 +2167,8 @@ internal class HomeEditBar private constructor(
             if (!ok) {
                 bar.finish()
                 current = null
+            } else {
+                bar.refreshBackGesture()
             }
             return ok
         }
@@ -2063,10 +2188,20 @@ internal class HomeEditBar private constructor(
             val id = defaultScreenId(activity)
             if (id < 0) return
             val ws = activity.call("getWorkspace") as? View ?: return
-            ws.postDelayed({
-                val idx = (ws.call("getPageIndexForScreenId", id) as? Int) ?: -1
-                if (idx >= 0 && (ws.call("getCurrentPage") as? Int) != idx) ws.call("snapToPage", idx)
-            }, 60L)
+            // The launcher is already scrolling to its first page when this runs, so getCurrentPage() still reports the OLD
+            // page: compare with getNextPage() (where the scroll is heading) and look again a bit later in case the
+            // launcher's own scroll / state animation lands after the first try.
+            val snap = Runnable {
+                Guard.run(TAG, Unit) {
+                    val idx = (ws.call("getPageIndexForScreenId", id) as? Int) ?: -1
+                    if (idx >= 0) {
+                        val next = (ws.call("getNextPage") as? Int) ?: (ws.call("getCurrentPage") as? Int) ?: -1
+                        if (next != idx) ws.call("snapToPage", idx)
+                    }
+                }
+            }
+            ws.postDelayed(snap, 60L)
+            ws.postDelayed(snap, 380L)
         }
 
         fun dismissCurrent(animated: Boolean) {
