@@ -3109,11 +3109,14 @@ internal class HomeEditBar private constructor(
          * off, or when the launcher was left from the edit bar (Settings / uninstall opened from it).
          */
         fun installReturnToDefault(ws: View) {
-            if (!ModulePrefs.boolean("home_return_default", true)) return
             var ctx: Context? = ws.context
             while (ctx is android.content.ContextWrapper && ctx !is Activity) ctx = ctx.baseContext
             val activity = ctx as? Activity ?: return
+            // swipe-up Home on the launcher itself: always watched
             installHomeGestureWatcher(activity, ws)
+            // Coming back from an app keeps the page you left (like the OEM launcher). Only when the person turns it on
+            // (settings key home_return_default = 1) the default page opens on return as well.
+            if (!ModulePrefs.boolean("home_return_default", false)) return
             if (returnHooked.put(activity, true) != null) return
             var away = false
             var skip = false
