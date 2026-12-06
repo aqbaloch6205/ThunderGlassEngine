@@ -93,3 +93,9 @@ Edit mode extras (HomeEditBar.kt / EditConfirmDialog.kt): while the bar is open 
 touches seen through the Window.Callback wrapper). x on an app = glass confirm dialog -> uninstall (PackageInstaller, falls back to ACTION_DELETE;
 system apps / shortcuts = "Remove from Home" via Launcher.removeItem). x on a folder = confirm -> pop animation -> Launcher.removeItem (deletes folder + contents),
 then the apps are re-added with LauncherModel.addAndBindAddedWorkspaceItems (stock "new app" placement: free cells, new page when full). Log tag ThunderGlass "home edit bar:".
+
+## Home edit mode (long-press on the empty home screen), settings
+- `thunder_glass_home_edit_hide_remove`: 1 (default) the stock "Remove" drop target at the top is hidden while the bar is open (the x badges remove)
+- `thunder_glass_home_edit_page_highlight`: 1 (default) pages show the rounded drag highlight for the whole edit mode, not only while dragging
+- `thunder_glass_home_edit_dock_on_drag`: 0 (default) dock stays away and the buttons stay while dragging, 1 = old look (dock back, buttons away)
+Log tag `ThunderGlass`: "home edit bar: page highlight via ..." tells which launcher hook was found.

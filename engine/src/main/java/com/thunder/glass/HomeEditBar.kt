@@ -66,12 +66,17 @@ import kotlin.math.sin
  * with a row of round glass buttons that takes the place of the dock, like the OEM (ColorOS / nubia) launcher:
  *
  *  - the dock (hotseat) slides down and fades out, the buttons spring up one after the other
- *  - a tap on the free home screen, Back, Home, a vertical swipe or a long-press (start of a drag) closes it again:
- *    the buttons sink away and the dock bounces back. Horizontal swipes keep it open, so pages can still be changed.
+ *  - a tap on the free home screen, Back, Home or a vertical swipe closes it again: the buttons sink away and the dock
+ *    bounces back. Horizontal swipes keep it open, so pages can still be changed.
+ *  - it is a real "edit mode": while it is open the pages show their rounded highlight (like the stock drag look), and a
+ *    drag keeps everything as it is - the buttons stay, the dock does NOT come back, and the stock "Remove" drop target at
+ *    the top is hidden (the x badges do that job).
  *
  * Plain Views only (no launcher classes are linked): the only things taken from the launcher are the hotseat View
  * handed in by the smali hook, a few string resources and the widgets sheet, reached by reflection.
  * Turn it off with `settings put system thunder_glass_home_edit_bar 0` (the hook then shows the stock popup).
+ * Extras (all on Settings.System, `thunder_glass_` prefix): `home_edit_hide_remove` (1), `home_edit_page_highlight` (1),
+ * `home_edit_dock_on_drag` (0 = dock stays away while dragging, 1 = old behaviour: dock back, buttons away).
  */
 internal class HomeEditBar private constructor(
     private val activity: Activity,
@@ -144,6 +149,25 @@ internal class HomeEditBar private constructor(
     private var enforcer: android.view.ViewTreeObserver.OnPreDrawListener? = null
     private val returnBar = Runnable { if (!closing && !dragging) animateBar(true) }
 
+    // edit mode extras
+    private val hideRemove = ModulePrefs.boolean("home_edit_hide_remove", true)
+    private val pageHighlight = ModulePrefs.boolean("home_edit_page_highlight", true)
+    private val dockOnDrag = ModulePrefs.boolean("home_edit_dock_on_drag", false)
+
+    // stock drop-target bar ("Remove" pill at the top while dragging)
+    private var dropBar: View? = null
+    private var dropAlpha = 1f
+    private var dropVis = View.INVISIBLE
+
+    // page highlight: the stock one is driven through CellLayout (found by reflection), own outline as fallback
+    private val cellClass: Class<*>? by lazy { loadClass("com.android.launcher3.CellLayout") }
+    private var hiProbed = false
+    private var hiSet: java.lang.reflect.Method? = null
+    private var hiField: java.lang.reflect.Field? = null
+    private var hiLast = -1f
+    private var hiLastAt = 0L
+    private val outlines = LinkedHashMap<View, PageOutline>()
+
     private fun dp(v: Float) = v * density
     private fun dpi(v: Float) = (v * density + 0.5f).toInt()
 
@@ -196,6 +220,11 @@ internal class HomeEditBar private constructor(
 
         workspace = activity.call("getWorkspace") as? View
         workspace?.let { wsScaleX = it.scaleX; wsScaleY = it.scaleY }
+
+        if (hideRemove) {
+            dropBar = activity.call("getDropTargetBar") as? View
+            dropBar?.let { dropAlpha = it.alpha; dropVis = it.visibility }
+        }
 
         // start state: everything hidden until the animation moves it
         cells.forEach { it.alpha = 0f; it.translationY = dp(START_RISE); it.scaleX = START_SCALE; it.scaleY = START_SCALE }
@@ -342,9 +371,12 @@ internal class HomeEditBar private constructor(
                         }
                     }
                 }
-                if (barShown && !dragging && animator == null) {
+                if (!driveScale) applyPageHighlight(1f)
+                if (hideRemove) hideDropTargets()
+                // the dock stays away while dragging too (unless the old behaviour is switched on)
+                if (barShown && (!dragging || !dockOnDrag) && animator == null) {
                     hotseat?.let { h ->
-                        if (h.visibility != View.INVISIBLE || h.alpha != 0f) {
+                        if (h.visibility != View.INVISIBLE || h.alpha != 0f || h.translationY != hotTy + hotSlide) {
                             h.alpha = 0f
                             h.translationY = hotTy + hotSlide
                             h.visibility = View.INVISIBLE
@@ -368,12 +400,119 @@ internal class HomeEditBar private constructor(
         }
     }
 
-    /** A drag starts: only the buttons give way (the dock is needed to drop on); badges and the stepped-back screen stay. */
+    /**
+     * A drag starts. Edit mode stays exactly as it is: buttons, badges, stepped-back screen, page highlight, and the dock
+     * stays away (the enforcer keeps it so, the launcher tries to bring it back for the drag). Only with
+     * `home_edit_dock_on_drag` = 1 the old behaviour is used: buttons give way, dock comes back to drop on.
+     */
     private fun enterDrag() {
         if (closing || dragging) return
         dragging = true
         handler.removeCallbacks(returnBar)
-        animateBar(false)
+        if (dockOnDrag) animateBar(false)
+    }
+
+    /** The stock drop-target bar ("Remove" / "Uninstall" pills): invisible and not a drop target while the bar is open. */
+    private fun hideDropTargets() {
+        val bar = dropBar ?: return
+        if (bar.alpha != 0f) bar.alpha = 0f
+        if (bar.visibility != View.INVISIBLE) bar.visibility = View.INVISIBLE
+        if (bar is ViewGroup) {
+            for (i in 0 until bar.childCount) {
+                val c = bar.getChildAt(i)
+                // ButtonDropTarget.isDropEnabled() == mActive: an invisible pill must not delete what is dropped on it
+                val f = c.javaClass.findField("mActive") ?: continue
+                try {
+                    if (f.type == java.lang.Boolean.TYPE && f.getBoolean(c)) f.setBoolean(c, false)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ page highlight
+
+    /** Finds how the stock launcher highlights the pages (drag / spring-loaded look). Done once, on the first page. */
+    private fun probeHighlight(cl: View) {
+        hiProbed = true
+        val types = generateSequence<Class<*>>(cl.javaClass) { it.superclass }.toList()
+        for ((suffix, fieldName) in arrayOf("SpringLoadedProgress" to "mSpringLoadedProgress", "BackgroundAlpha" to "mBackgroundAlpha")) {
+            val m = types.flatMap { it.declaredMethods.asList() }.firstOrNull {
+                it.name == "set$suffix" && it.parameterTypes.size == 1 && it.parameterTypes[0] == java.lang.Float.TYPE
+            } ?: continue
+            m.isAccessible = true
+            hiSet = m
+            hiField = cl.javaClass.findField(fieldName)?.takeIf { it.type == java.lang.Float.TYPE }
+            break
+        }
+        GlassLog.i("home edit bar: page highlight via ${hiSet?.name ?: "own outline"} (state field ${hiField?.name})")
+    }
+
+    /** [p] 0..1: how strongly the rounded page outline shows on every workspace page. */
+    private fun applyPageHighlight(p: Float) {
+        if (!pageHighlight) return
+        val type = cellClass ?: return
+        val ws = workspace as? ViewGroup ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        val due = p != hiLast || now - hiLastAt >= 120L
+        for (i in 0 until ws.childCount) {
+            val cl = ws.getChildAt(i)
+            if (!type.isInstance(cl)) continue
+            if (!hiProbed) probeHighlight(cl)
+            val m = hiSet
+            if (m != null) {
+                val cur = hiField?.let { try { it.getFloat(cl) } catch (_: Throwable) { null } }
+                // the launcher resets it after a drag / state change: compare, so a steady value costs nothing
+                if (cur != null) { if (abs(cur - p) < 0.004f) continue } else if (!due) continue
+                try {
+                    m.invoke(cl, p)
+                } catch (t: Throwable) {
+                    GlassLog.d("home edit bar: page highlight failed: $t")
+                    hiSet = null
+                }
+            } else {
+                val o = outlines.getOrPut(cl) { PageOutline(cl).also { cl.overlay.add(it) } }
+                o.level = p
+            }
+        }
+        if (due) { hiLast = p; hiLastAt = now }
+    }
+
+    private fun removePageHighlight() {
+        if (hiSet != null) applyPageHighlight(0f)
+        outlines.forEach { (v, d) -> try { v.overlay.remove(d) } catch (_: Throwable) { } }
+        outlines.clear()
+    }
+
+    /** Fallback when the launcher has no page highlight to drive: soft rounded outline in the overlay of each page. */
+    private inner class PageOutline(private val host: View) : Drawable() {
+        var level = 0f
+            set(v) {
+                if (field != v) {
+                    field = v
+                    setBounds(0, 0, host.width, host.height) // an overlay only invalidates inside the drawable's bounds
+                    invalidateSelf()
+                }
+            }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.WHITE }
+        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(1.6f); color = Color.WHITE }
+        private val box = RectF()
+
+        override fun draw(canvas: Canvas) {
+            if (level <= 0.01f) return
+            fill.alpha = (level * 22f).toInt()
+            line.alpha = (level * 120f).toInt()
+            val inset = dp(2f)
+            box.set(inset, inset, host.width - inset, host.height - inset)
+            canvas.drawRoundRect(box, dp(24f), dp(24f), fill)
+            canvas.drawRoundRect(box, dp(24f), dp(24f), line)
+        }
+
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(colorFilter: ColorFilter?) {}
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
 
     /** Buttons + dock only: [show] true = dock away, buttons in (like the entrance); false = buttons away, dock back. */
@@ -448,6 +587,7 @@ internal class HomeEditBar private constructor(
         }
         dim = (RECEDE_DIM * 255f * p).toInt().coerceIn(0, 255)
         root?.setBackgroundColor(Color.argb(dim, 0, 0, 0))
+        applyPageHighlight(p.coerceIn(0f, 1f))
     }
 
     /** Closes the bar. [animated] false = instant (used when the activity pauses). */
@@ -526,6 +666,12 @@ internal class HomeEditBar private constructor(
         handler.removeCallbacks(ticker)
         handler.removeCallbacks(returnBar)
         removeEnforcer()
+        dropBar?.let {
+            it.alpha = dropAlpha
+            it.visibility = dropVis
+        }
+        dropBar = null
+        removePageHighlight()
         EditConfirmDialog.dismissCurrent(false)
         badges.forEach { (v, d) -> try { v.overlay.remove(d) } catch (_: Throwable) { } }
         badges.clear()
@@ -777,8 +923,8 @@ internal class HomeEditBar private constructor(
     }
 
     /**
-     * tap on the free home screen -> close; vertical swipe (all apps / shade) -> close; long-press (a drag starts, the
-     * dock must be back to drop on) -> close; horizontal swipe (changing page) -> stay open.
+     * tap on the free home screen -> close; vertical swipe (all apps / shade) -> close; long-press (a drag starts) -> stay
+     * open, the edit mode just continues; horizontal swipe (changing page) -> stay open.
      */
     private fun track(e: MotionEvent) {
         if (closing) return
