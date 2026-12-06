@@ -1200,7 +1200,10 @@ internal class HomeEditBar private constructor(
     private var screenWpx = 0
     private var selected = -1
 
-    private class Card(val index: Int, val thumb: PageThumb, val label: TextView, val root: View, val top: View)
+    private class Card(
+        val index: Int, val thumb: PageThumb, val label: TextView, val root: View, val top: View,
+        val home: ImageView, val close: ImageView, var isDef: Boolean
+    )
 
     private val cards = ArrayList<Card>()
     private val pagesTicker = object : Runnable {
@@ -1564,8 +1567,12 @@ internal class HomeEditBar private constructor(
             setOnTouchListener { v, ev -> springTouch(v, ev) }
         }
         bar.addView(home, LinearLayout.LayoutParams(btn, btn))
-        // the Home (default) page can't be deleted: it gets no X at all
-        if (!isDefault) bar.addView(close, LinearLayout.LayoutParams(btn, btn).apply { marginStart = dpi(2f) })
+        // the Home (default) page can't be deleted: it gets no X at all (width 0, so it can grow back smoothly later)
+        bar.addView(
+            close,
+            if (isDefault) LinearLayout.LayoutParams(0, btn) else LinearLayout.LayoutParams(btn, btn).apply { marginStart = dpi(2f) }
+        )
+        if (isDefault) close.alpha = 0f
         top.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.CENTER_HORIZONTAL
             bottomMargin = dpi(9f)
@@ -1589,7 +1596,7 @@ internal class HomeEditBar private constructor(
             setShadowLayer(dp(3f), 0f, dp(1f), Color.argb(120, 0, 0, 0))
         }
         card.addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(10f) })
-        cards += Card(index, thumb, label, card, top)
+        cards += Card(index, thumb, label, card, top, home, close, isDefault)
         return card
     }
 
@@ -2016,8 +2023,57 @@ internal class HomeEditBar private constructor(
             activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
         } catch (_: Throwable) {
         }
-        fillPanel()
+        // no rebuild of the strip (that made it jump): every card changes in place, then the strip glides to the new Home
+        applyDefaultInPlace(index)
+        goToPage(index)
         toast("Set as default page")
+    }
+
+    private fun applyDefaultInPlace(newDef: Int) {
+        val btn = dpi(BTN_DP)
+        for (c in cards) {
+            val want = c.index == newDef
+            if (want == c.isDef) continue
+            c.isDef = want
+            // house: blue disc fades in / out, the glyph switches outline <-> filled
+            (c.home.drawable as? Glyph)?.let { it.on = want; it.invalidateSelf() }
+            val disc = glassDisc(true)
+            val fromA = if (want) 0 else 255
+            val toA = if (want) 255 else 0
+            disc.alpha = fromA
+            c.home.background = disc
+            ValueAnimator.ofInt(fromA, toA).apply {
+                duration = 320L
+                interpolator = IOS
+                addUpdateListener { disc.alpha = it.animatedValue as Int }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(a: Animator) { if (!want && c.home.background === disc) c.home.background = null }
+                })
+                start()
+            }
+            // X: the capsule shrinks / grows around it
+            val lp = c.close.layoutParams as LinearLayout.LayoutParams
+            val w0 = lp.width
+            val w1 = if (want) 0 else btn
+            ValueAnimator.ofInt(w0, w1).apply {
+                duration = 320L
+                interpolator = IOS
+                addUpdateListener {
+                    val v = it.animatedValue as Int
+                    lp.width = v
+                    lp.marginStart = (dpi(2f) * (v / btn.toFloat())).toInt()
+                    c.close.alpha = v / btn.toFloat()
+                    c.close.layoutParams = lp
+                }
+                start()
+            }
+            // name: Home <-> Page N with a small pop
+            c.label.text = if (want) "Home" else "Page ${c.index + 1}"
+            c.label.animate().cancel()
+            c.label.scaleX = 1.22f
+            c.label.scaleY = 1.22f
+            c.label.animate().scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(IOS).start()
+        }
     }
 
     // ------------------------------------------------------------------ neighbour pages
@@ -3061,7 +3117,6 @@ internal class HomeEditBar private constructor(
             if (returnHooked.put(activity, true) != null) return
             var away = false
             var skip = false
-            var returnUntil = 0L
             activity.application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
                 override fun onActivityCreated(a: Activity, s: Bundle?) {}
                 override fun onActivityStarted(a: Activity) {
@@ -3070,17 +3125,12 @@ internal class HomeEditBar private constructor(
                     away = false
                     GlassLog.i("default page: launcher started, came from an app=$go")
                     if (go) {
-                        returnUntil = android.os.SystemClock.uptimeMillis() + 900L
                         Guard.run(TAG, Unit) { openDefaultNow(ws) }
-                        // the launcher may put its own page back (first page) a little later: look again a few times
-                        for (d in longArrayOf(60L, 180L, 400L, 800L)) ws.postDelayed({
-                            if (android.os.SystemClock.uptimeMillis() <= returnUntil + 50L) Guard.run(TAG, Unit) { openDefaultNow(ws) }
-                        }, d)
+                        // the launcher may put its own page back right after: ONE more look (only moves if it is wrong and idle)
+                        ws.postDelayed({ Guard.run(TAG, Unit) { settleOnDefault(ws, false, "return from app, check") } }, 250L)
                     }
                 }
-                override fun onActivityResumed(a: Activity) {
-                    if (a === activity && android.os.SystemClock.uptimeMillis() <= returnUntil) Guard.run(TAG, Unit) { openDefaultNow(ws) }
-                }
+                override fun onActivityResumed(a: Activity) {}
                 override fun onActivityPaused(a: Activity) {
                     if (a === activity && isShown()) skip = true
                 }
@@ -3115,7 +3165,7 @@ internal class HomeEditBar private constructor(
             try {
                 val sm = activity.call("getStateManager") ?: return
                 val iface = Class.forName("com.android.launcher3.statemanager.StateManager\$StateListener", false, activity.classLoader)
-                var sawHint = false
+                var hintAt = 0L // when the swipe-up hint began; 0 = none (or the swipe turned into something else)
                 val proxy = java.lang.reflect.Proxy.newProxyInstance(activity.classLoader, arrayOf(iface)) { self, m, args ->
                     when (m.name) {
                         "equals" -> return@newProxyInstance self === args?.firstOrNull()
@@ -3124,13 +3174,21 @@ internal class HomeEditBar private constructor(
                     }
                     if (m.name == "onStateTransitionStart" || m.name == "onStateTransitionComplete") {
                         val name = args?.firstOrNull()?.toString() ?: ""
-                        if (name.equals("Hint", true)) {
-                            sawHint = true
-                        } else if (name.equals("Normal", true) && sawHint && m.name == "onStateTransitionStart") {
-                            sawHint = false
-                            for (d in longArrayOf(0L, 140L, 420L, 900L)) ws.postDelayed({
-                                Guard.run(TAG, Unit) { enforceDefaultAfterGesture(ws, d) }
-                            }, d)
+                        val now = android.os.SystemClock.uptimeMillis()
+                        when {
+                            name.equals("Hint", true) -> hintAt = now
+                            // Hint -> Normal straight away = swipe Home. Anything else in between (Recents / Overview, All apps,
+                            // a folder ...) is another gesture and must not move the page.
+                            name.equals("Normal", true) -> {
+                                if (m.name == "onStateTransitionStart" && hintAt != 0L && now - hintAt < 2500L) {
+                                    hintAt = 0L
+                                    // ONE move, a moment after the launcher's own handling
+                                    ws.postDelayed({ Guard.run(TAG, Unit) { settleOnDefault(ws, true, "home gesture") } }, 70L)
+                                } else if (m.name == "onStateTransitionStart") {
+                                    hintAt = 0L
+                                }
+                            }
+                            else -> hintAt = 0L
                         }
                     }
                     null
@@ -3143,23 +3201,24 @@ internal class HomeEditBar private constructor(
             }
         }
 
-        private fun enforceDefaultAfterGesture(ws: View, step: Long) {
-            if (isShown()) return
+        /**
+         * Brings the chosen default page up ONCE (no repeats, no fighting the user): skipped when the edit bar is open, no
+         * default is chosen, the home screen is in a special state, a finger is on it, or we are already there.
+         */
+        fun settleOnDefault(ws: View, animated: Boolean, why: String): Boolean {
+            if (isShown()) return false
             var ctx: Context? = ws.context
             while (ctx is android.content.ContextWrapper && ctx !is Activity) ctx = ctx.baseContext
-            val activity = ctx as? Activity ?: return
-            if (defaultScreenId(activity) < 0) return
-            if (ws.call("workspaceInModalState") == true) return
+            val activity = ctx as? Activity ?: return false
+            if (defaultScreenId(activity) < 0) return false
+            if (ws.call("workspaceInModalState") == true) return false
+            if (ws.call("isHandlingTouch") == true) return false
             val idx = defaultPageIndexOf(ws)
-            val next = (ws.call("getNextPage") as? Int) ?: return
-            val cur = (ws.call("getCurrentPage") as? Int) ?: next
-            GlassLog.i("default page: gesture home step=$step now=$cur next=$next target=$idx")
-            if (next == idx && cur == idx) return
-            if (next != idx) {
-                if (step < 420L) goToPageSure(ws, idx) else ws.call("setCurrentPage", idx)
-            } else if (step >= 900L && cur != idx) {
-                ws.call("setCurrentPage", idx) // last resort: no animation, but we ARE on the default page
-            }
+            val next = (ws.call("getNextPage") as? Int) ?: return false
+            GlassLog.i("default page: $why now=$next target=$idx")
+            if (next == idx) return false
+            if (animated) goToPageSure(ws, idx) else ws.call("setCurrentPage", idx)
+            return true
         }
 
         private fun openDefaultNow(ws: View) {
@@ -3210,29 +3269,8 @@ internal class HomeEditBar private constructor(
             // The launcher is already scrolling to its first page when this runs, so getCurrentPage() still reports the OLD
             // page: compare with getNextPage() (where the scroll is heading) and look again a bit later in case the
             // launcher's own scroll / state animation lands after the first try.
-            val snap = Runnable {
-                Guard.run(TAG, Unit) {
-                    val idx = (ws.call("getPageIndexForScreenId", id) as? Int) ?: -1
-                    if (idx >= 0) {
-                        val next = (ws.call("getNextPage") as? Int) ?: (ws.call("getCurrentPage") as? Int) ?: -1
-                        GlassLog.i("default page: target index=$idx, scrolling to=$next")
-                        if (next != idx) goToPageSure(ws, idx)
-                    }
-                }
-            }
-            ws.postDelayed(snap, 60L)
-            ws.postDelayed(snap, 380L)
-            // last check: after the launcher's own animations are over we MUST be on the default page (from any page)
-            ws.postDelayed({
-                Guard.run(TAG, Unit) {
-                    val idx = (ws.call("getPageIndexForScreenId", id) as? Int) ?: -1
-                    val cur = (ws.call("getCurrentPage") as? Int) ?: -1
-                    if (idx >= 0 && cur != idx && ws.call("workspaceInModalState") != true) {
-                        GlassLog.i("default page: still on $cur after Home, forcing $idx")
-                        ws.call("setCurrentPage", idx)
-                    }
-                }
-            }, 900L)
+            // ONE move, a moment after the launcher's own handling (no second / third tries)
+            ws.postDelayed({ Guard.run(TAG, Unit) { settleOnDefault(ws, true, "home pressed") } }, 70L)
         }
 
         /** Page index of the chosen default page (0 when none is chosen or it no longer exists). */
