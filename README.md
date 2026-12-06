@@ -109,5 +109,5 @@ removes its items from Home (apps stay in the drawer). The default page is saved
 ## Home screen page transition
 Edit bar -> **Transition** opens a sheet with a live preview of every style; tap = pick, the home screen turns one page and back as a demo.
 Stored in the launcher's own prefs (`thunder_glass_transition`, key `style`): 0 Slide (stock, default), 1 Cube, 2 Flip, 3 Fan,
-4 Swing, 5 Portal, 6 Door, 7 Cascade, 8 Dynamic (random style on every page change). No style ever draws two pages' icons on top of each other. Code: `WorkspaceFx.kt` (maths + hook), `TransitionPicker.kt` (sheet). Needs the one smali hook above
+4 Swing, 5 Portal, 6 Door, 7 Cascade, 8 Dynamic (random style on every page change), 9 Thunder (JF-17 whoosh), 10 Vortex, 11 Elevator, 12 Glide (iOS-like), 13 Genie, 14 Flap. No style ever draws two pages' icons on top of each other. Code: `WorkspaceFx.kt` (maths + hook), `TransitionPicker.kt` (sheet). Needs the one smali hook above
 (`smali/com/android/launcher3/Workspace.smali`).

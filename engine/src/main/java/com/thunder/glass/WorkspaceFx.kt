@@ -16,6 +16,8 @@ import kotlin.random.Random
  * The style is picked in the home edit bar ("Transition" button) and kept in the launcher's own preferences
  * (`thunder_glass_transition`, key `style`). Styles:
  *   0 Slide (stock)  1 Cube  2 Flip  3 Fan  4 Swing  5 Portal  6 Door  7 Cascade  8 Dynamic (random on every page change)
+ *   9 Thunder (JF-17 style whoosh)  10 Vortex  11 Elevator   
+ *   12 Glide (iOS-like)  13 Genie  14 Flap   (ids are saved in prefs, so new styles only get new numbers)
  *
  * Rule for every style: the icons of two pages are NEVER drawn on top of each other. Pages either keep their own place
  * (and only tilt / shrink away from each other) or take turns on the same spot (one is fully gone before the next shows).
@@ -36,12 +38,21 @@ internal object WorkspaceFx {
     const val DOOR = 6
     const val CASCADE = 7
     const val DYNAMIC = 8
-    const val COUNT = 9
+    const val THUNDER = 9
+    const val VORTEX = 10
+    const val ELEVATOR = 11
+    const val GLIDE = 12
+    const val GENIE = 13
+    const val FLAP = 14
+    const val COUNT = 15
 
-    val NAMES = arrayOf("Slide", "Cube", "Flip", "Fan", "Swing", "Portal", "Door", "Cascade", "Dynamic")
+    val NAMES = arrayOf("Slide", "Cube", "Flip", "Fan", "Swing", "Portal", "Door", "Cascade", "Dynamic", "Thunder", "Vortex", "Elevator", "Glide", "Genie", "Flap")
+
+    /** Order of the tiles in the picker (the favourites first). Style ids stay as they are. */
+    val ORDER = intArrayOf(SLIDE, DYNAMIC, PORTAL, THUNDER, GLIDE, GENIE, FLAP, VORTEX, ELEVATOR, CUBE, FLIP, FAN, SWING, DOOR, CASCADE)
 
     /** The real styles Dynamic draws from (Slide and Dynamic itself are not in it). */
-    private val POOL = intArrayOf(CUBE, FLIP, FAN, SWING, PORTAL, DOOR, CASCADE)
+    private val POOL = intArrayOf(CUBE, FLIP, FAN, SWING, PORTAL, DOOR, CASCADE, THUNDER, VORTEX, ELEVATOR, GLIDE, GENIE, FLAP)
 
     /** A random style from [POOL], never the same one twice in a row. */
     fun randomStyle(except: Int): Int {
@@ -89,6 +100,7 @@ internal object WorkspaceFx {
 
     /** Result of [compute]: how one page (or one preview page) is drawn at distance `o`. */
     class P {
+        @JvmField var rotX = 0f
         @JvmField var rotY = 0f
         @JvmField var rotZ = 0f // degrees, clockwise
         @JvmField var sx = 1f
@@ -99,7 +111,7 @@ internal object WorkspaceFx {
         @JvmField var tz = 0f // dp (z order only)
         @JvmField var pivotX = 0.5f // fraction of the width: 0 = left edge, 1 = right edge
         @JvmField var pivotY = 0.5f // fraction of the height (can be outside 0..1: Fan / Swing turn around a far point)
-        @JvmField var kids = false // Cascade: the icons move on their own, see [kid]
+        @JvmField var kids = 0 // 0 = icons stay, 1 = Cascade, 2 = Glide: the icons move on their own, see [kid]
     }
 
     private const val CUBE_ANGLE = 68f
@@ -119,8 +131,8 @@ internal object WorkspaceFx {
      * @param h page height in pixels
      */
     fun compute(style: Int, o: Float, w: Float, h: Float, p: P) {
-        p.rotY = 0f; p.rotZ = 0f; p.sx = 1f; p.sy = 1f; p.a = 1f; p.tx = 0f; p.ty = 0f; p.tz = 0f
-        p.pivotX = 0.5f; p.pivotY = 0.5f; p.kids = false
+        p.rotX = 0f; p.rotY = 0f; p.rotZ = 0f; p.sx = 1f; p.sy = 1f; p.a = 1f; p.tx = 0f; p.ty = 0f; p.tz = 0f
+        p.pivotX = 0.5f; p.pivotY = 0.5f; p.kids = 0
         val t = abs(o).coerceAtMost(1f)
         val oc = o.coerceIn(-1f, 1f)
         when (style) {
@@ -168,21 +180,79 @@ internal object WorkspaceFx {
                 p.rotY = oc * DOOR_ANGLE
                 p.a = 1f - 0.3f * t * t
             }
+            THUNDER -> {
+                // JF-17 fly-by: pages tear past at 2.4x the finger speed, stretched along the flight path and banking a
+                // little. The page you leave is gone off the side before the next one shoots in from the other side.
+                p.tx = 1.4f * o * w
+                p.sx = 1f + 0.35f * t
+                p.sy = 1f - 0.06f * t
+                p.rotZ = oc * 10f
+                p.a = 1f - smooth(0.40f, 0.52f, t)
+            }
+            VORTEX -> {
+                // the page you leave spirals into the middle (turning and shrinking); the next one spirals out of it
+                val s = min(t, 0.5f) / 0.5f
+                p.tx = -o * w
+                p.rotZ = -oc * 140f
+                val sc = 1f - 0.55f * s
+                p.sx = sc; p.sy = sc
+                p.a = 1f - smooth(0.40f, 0.52f, t)
+            }
+            ELEVATOR -> {
+                // pages ride a lift: the one you leave drops away, the next one comes down from above (swipe back = reverse)
+                val s = min(t, 0.5f) / 0.5f
+                p.tx = -o * w
+                p.ty = -o * h * 0.9f
+                val sc = 1f - 0.12f * s
+                p.sx = sc; p.sy = sc
+                p.a = 1f - smooth(0.40f, 0.52f, t)
+            }
             CASCADE -> {
                 // the page itself slides as usual, its icons follow in a wave (see [kid])
-                p.kids = true
+                p.kids = 1
+            }
+            GLIDE -> {
+                // the iOS home screen feel: pages keep their place and just settle back (a little smaller, a little dimmer)
+                // while their icons gather in and trail softly. Nothing leaves the page's own area, so nothing overlaps.
+                val sc = 1f - 0.08f * t
+                p.sx = sc; p.sy = sc
+                p.a = 1f - 0.5f * t * t
+                p.kids = 2
+            }
+            GENIE -> {
+                // the page you leave is sucked down into the dock (shrinks towards the bottom middle), the next one grows
+                // out of it. They take turns on the same spot.
+                val s = min(t, 0.5f) / 0.5f
+                p.tx = -o * w
+                p.pivotY = 1f
+                p.rotZ = -oc * 8f
+                val sc = 1f - 0.65f * s
+                p.sx = sc; p.sy = sc
+                p.a = 1f - smooth(0.40f, 0.52f, t)
+            }
+            FLAP -> {
+                // airport board: the page flaps over on a horizontal axis. One side is completely gone before the other shows.
+                p.tx = -o * w
+                p.rotX = oc * 180f
+                p.a = 1f - smooth(0.40f, 0.52f, t)
             }
         }
     }
 
     /**
-     * Cascade, for one icon. `row` / `col` = the icon's place on its page (0..1). The rows lower on the page (and the
+     * Cascade (mode 1) / Glide (mode 2), for one icon. `row` / `col` = the icon's place on its page (0..1). The rows lower on the page (and the
      * columns further from the middle) lag behind on the way in and run ahead on the way out, and shrink a little.
      * out[0] = extra translationX in pixels, out[1] = scale.
      */
-    fun kid(o: Float, w: Float, row: Float, col: Float, out: FloatArray) {
+    fun kid(mode: Int, o: Float, w: Float, row: Float, col: Float, out: FloatArray) {
         val oc = o.coerceIn(-1f, 1f)
         val t = abs(oc)
+        if (mode == 2) {
+            // Glide: icons gather towards the middle of their page, lower rows trail a little on the outer side
+            out[0] = -t * 0.25f * (col - 0.5f) * w + oc * w * 0.15f * row
+            out[1] = 1f - 0.2f * t
+            return
+        }
         val inner = if (o > 0f) col else 1f - col // 0 = the side that faces the middle
         val d = 0.75f * row + 0.25f * inner
         out[0] = oc * w * 0.6f * d
@@ -243,6 +313,7 @@ internal object WorkspaceFx {
             }
             c.pivotX = c.width * tmp.pivotX
             c.pivotY = c.height * tmp.pivotY
+            c.rotationX = tmp.rotX
             c.rotationY = tmp.rotY
             c.rotation = tmp.rotZ
             c.scaleX = tmp.sx
@@ -251,11 +322,11 @@ internal object WorkspaceFx {
             c.translationX = tmp.tx
             c.translationY = (touched[c] ?: 0f) + tmp.ty
             c.translationZ = tmp.tz * density
-            if (tmp.kids) cascade(c, o, c.width.toFloat()) else if (touchedKids.isNotEmpty()) resetKids(c)
+            if (tmp.kids != 0) cascade(c, o, c.width.toFloat(), tmp.kids) else if (touchedKids.isNotEmpty()) resetKids(c)
         }
     }
 
-    private fun cascade(page: View, o: Float, w: Float) {
+    private fun cascade(page: View, o: Float, w: Float, mode: Int) {
         val box = page.call("getShortcutsAndWidgets") as? ViewGroup ?: return
         val bw = box.width.toFloat().coerceAtLeast(1f)
         val bh = box.height.toFloat().coerceAtLeast(1f)
@@ -263,7 +334,7 @@ internal object WorkspaceFx {
             val v = box.getChildAt(k)
             val row = ((v.top + v.height / 2f) / bh).coerceIn(0f, 1f)
             val col = ((v.left + v.width / 2f) / bw).coerceIn(0f, 1f)
-            kid(o, w, row, col, kidOut)
+            kid(mode, o, w, row, col, kidOut)
             v.translationX = kidOut[0]
             v.scaleX = kidOut[1]
             v.scaleY = kidOut[1]
@@ -289,6 +360,7 @@ internal object WorkspaceFx {
     private fun reset(c: View) {
         val ty = touched.remove(c)
         if (ty != null) {
+            c.rotationX = 0f
             c.rotationY = 0f
             c.rotation = 0f
             c.scaleX = 1f

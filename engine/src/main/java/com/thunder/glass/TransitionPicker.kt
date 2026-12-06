@@ -108,7 +108,7 @@ internal class TransitionPicker private constructor(private val activity: Activi
             clipChildren = false
             setPadding(dpi(18f), 0, dpi(18f), 0)
         }
-        for (i in 0 until WorkspaceFx.COUNT) {
+        for (i in WorkspaceFx.ORDER) {
             val tile = buildTile(i, primary)
             tiles += tile
             row.addView(
@@ -141,7 +141,7 @@ internal class TransitionPicker private constructor(private val activity: Activi
         refreshSelection(false)
         // the picked tile is scrolled into the middle
         strip.post {
-            val t = tiles.getOrNull(picked)?.box ?: return@post
+            val t = tiles.firstOrNull { it.index == picked }?.box ?: return@post
             strip.scrollTo((row.paddingLeft + t.left + t.width / 2 - strip.width / 2).coerceAtLeast(0), 0)
         }
 
@@ -353,10 +353,11 @@ internal class TransitionPicker private constructor(private val activity: Activi
                 val pg = pages[i]
                 val o = i - pos
                 val a = abs(o)
-                pg.kidsOn = false
+                pg.kidMode = 0
                 if (eff == WorkspaceFx.SLIDE || a < 0.002f || a > 0.995f) {
                     pg.pivotX = w / 2f
                     pg.pivotY = h / 2f
+                    pg.rotationX = 0f
                     pg.rotationY = 0f
                     pg.rotation = 0f
                     pg.scaleX = 1f
@@ -370,6 +371,7 @@ internal class TransitionPicker private constructor(private val activity: Activi
                     pg.cameraDistance = density * 9000f
                     pg.pivotX = w * p.pivotX
                     pg.pivotY = h * p.pivotY
+                    pg.rotationX = p.rotX
                     pg.rotationY = p.rotY
                     pg.rotation = p.rotZ
                     pg.scaleX = p.sx
@@ -378,7 +380,7 @@ internal class TransitionPicker private constructor(private val activity: Activi
                     pg.translationX = o * w + p.tx
                     pg.translationY = p.ty
                     pg.translationZ = p.tz * density
-                    pg.kidsOn = p.kids
+                    pg.kidMode = p.kids
                     pg.kidO = o
                 }
                 pg.invalidate()
@@ -387,7 +389,7 @@ internal class TransitionPicker private constructor(private val activity: Activi
     }
 
     private inner class MiniPage(private val idx: Int) : View(activity) {
-        var kidsOn = false
+        var kidMode = 0
         var kidO = 0f
         private val k = FloatArray(2)
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -414,8 +416,8 @@ internal class TransitionPicker private constructor(private val activity: Activi
                     var cx = padX + cw * (x + 0.5f)
                     val cy = padY + ch * (y + 0.5f)
                     var s = s0
-                    if (kidsOn) {
-                        WorkspaceFx.kid(kidO, w, (y + 0.5f) / rows, (x + 0.5f) / cols, k)
+                    if (kidMode != 0) {
+                        WorkspaceFx.kid(kidMode, kidO, w, (y + 0.5f) / rows, (x + 0.5f) / cols, k)
                         cx += k[0]
                         s *= k[1]
                     }
