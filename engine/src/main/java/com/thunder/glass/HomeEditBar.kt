@@ -194,6 +194,7 @@ internal class HomeEditBar private constructor(
         val circle = minOf(dpi(62f), (cellW * 0.78f).toInt())
         screenWpx = screenW
         barBottom = navBottom + dpi(10f)
+        topInset = decor.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())?.top ?: 0
 
         val rootView = FrameLayout(activity).apply {
             clipChildren = false
@@ -639,6 +640,7 @@ internal class HomeEditBar private constructor(
         pagesAnim?.cancel()
         pagesAnim = null
         pagesMode = false
+        cancelReorder()
         panel?.animate()?.alpha(0f)?.translationY(dp(30f))?.setDuration(200)?.start()
         animator?.cancel()
         animator = null
@@ -712,6 +714,7 @@ internal class HomeEditBar private constructor(
         handler.removeCallbacks(ticker)
         handler.removeCallbacks(returnBar)
         handler.removeCallbacks(pagesTicker)
+        cancelReorder()
         pagesAnim?.cancel()
         pagesAnim = null
         panel = null
@@ -1020,7 +1023,7 @@ internal class HomeEditBar private constructor(
                 val dx = e.rawX - downX
                 val dy = e.rawY - downY
                 // swipe down on the page cards (like the OEM sheet) closes just the cards
-                if (panelSwipe && pagesMode && dy > slop * 2f && dy > abs(dx) * 1.6f) {
+                if (panelSwipe && pagesMode && !reordering && dy > slop * 2f && dy > abs(dx) * 1.6f) {
                     panelSwipe = false
                     tracking = false
                     handler.removeCallbacks(longPress)
@@ -1057,6 +1060,7 @@ internal class HomeEditBar private constructor(
     private var pagesMode = false
     private var pagesAnim: ValueAnimator? = null
     private var barBottom = 0
+    private var topInset = 0
     private var screenWpx = 0
     private var selected = -1
 
@@ -1179,7 +1183,10 @@ internal class HomeEditBar private constructor(
         handler.postDelayed(pagesTicker, 220L)
     }
 
-    /** Home screen as one card above the page cards: top edge stays, bottom edge ends [PAGES_GAP] dp over the cards. */
+    /**
+     * Home screen as one card centred in the free space between the status bar and the page cards (OEM style): the card is
+     * sized to fit that space (at most [PAGES_MAX]) and moved so equal room is left above and below it.
+     */
     private fun fitWorkspaceAboveCards(sheet: View) {
         val ws = workspace ?: return
         val r = root ?: return
@@ -1189,17 +1196,26 @@ internal class HomeEditBar private constructor(
         parent.getLocationOnScreen(pl)
         val rl = IntArray(2)
         r.getLocationOnScreen(rl)
-        val wsTop = pl[1] + ws.top + wsTy
-        val sheetTop = rl[1] + r.height - barBottom - sheet.height
-        val s = ((sheetTop - dp(PAGES_GAP) - wsTop) / ws.height).coerceIn(0.55f, 0.97f) / wsScaleY
-        pagesScale = s
-        pagesLift = ws.pivotY * (1f - s * wsScaleY) // wsScaleY is 1 on the stock launcher
+        val pages = pageViews()
+        val page = pages.getOrNull(pageIndex()) ?: pages.firstOrNull()
+        val hasPage = page != null && page.height > 0
+        val pt = if (hasPage) page!!.top.toFloat() else 0f
+        val pb = if (hasPage) page!!.bottom.toFloat() else ws.height.toFloat()
+        val areaTop = rl[1] + topInset + dp(PAGES_TOP)
+        val areaBottom = rl[1] + r.height - barBottom - sheet.height - dp(PAGES_GAP)
+        val total = ((areaBottom - areaTop) / (pb - pt).coerceAtLeast(1f)).coerceIn(0.55f, PAGES_MAX)
+        // screen y of a point at local y: base + wsTy - lift + pivotY + (y - pivotY) * total
+        val base = pl[1] + ws.top + wsTy
+        val c = (pt + pb) / 2f
+        pagesScale = total / wsScaleY
+        pagesLift = base + ws.pivotY + (c - ws.pivotY) * total - (areaTop + areaBottom) / 2f
         applyWorkspace()
     }
 
     private fun hidePages() {
         if (!pagesMode) return
         pagesMode = false
+        cancelReorder()
         handler.removeCallbacks(pagesTicker)
         animatePages(false) {
             panel?.let { (it.parent as? ViewGroup)?.removeView(it) }
@@ -1315,7 +1331,7 @@ internal class HomeEditBar private constructor(
         val thumb = PageThumb(page).apply {
             isClickable = true
             setOnClickListener { goToPage(index) }
-            setOnTouchListener { v, ev -> springTouch(v, ev) }
+            setOnTouchListener { v, ev -> cardTouch(v, ev, index) }
         }
         card.addView(thumb, LinearLayout.LayoutParams(w, h))
 
@@ -1372,6 +1388,7 @@ internal class HomeEditBar private constructor(
 
     /** Blue frame + blue name on the page that is on screen. */
     private fun syncSelection() {
+        if (reordering) return
         val cur = pageIndex()
         if (cur == selected) return
         val first = selected < 0
@@ -1595,6 +1612,280 @@ internal class HomeEditBar private constructor(
         }
         fillPanel()
         toast("Set as default page")
+    }
+
+    // ------------------------------------------------------------------ reorder pages (hold a card, drag sideways)
+
+    private var reordering = false
+    private var rPending = -1
+    private var rFrom = -1
+    private var rTo = -1
+    private var rCard: View? = null
+    private var rDownX = 0f
+    private var rDownY = 0f
+    private var rRawX = 0f
+    private var rScroll0 = 0
+    private var rSlot = 0f
+    private val reorderPress = Runnable { Guard.run(TAG, Unit) { startReorder() } }
+    private val reorderTick = object : Runnable {
+        override fun run() {
+            if (!reordering || closing) return
+            Guard.run(TAG, Unit) {
+                autoScroll()
+                updateReorder()
+            }
+            handler.postDelayed(this, 16L)
+        }
+    }
+
+    /** Touch on a page preview: hold = lift the card and drag it; otherwise the usual press feedback and tap. */
+    private fun cardTouch(v: View, e: MotionEvent, index: Int): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                rPending = index
+                rDownX = e.rawX
+                rDownY = e.rawY
+                rRawX = e.rawX
+                handler.removeCallbacks(reorderPress)
+                if (!busy && !reordering && pageViews().size > 1) handler.postDelayed(reorderPress, REORDER_HOLD_MS)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (reordering) {
+                    rRawX = e.rawX
+                    return true
+                }
+                if (hypot(e.rawX - rDownX, e.rawY - rDownY) > slop) handler.removeCallbacks(reorderPress)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                handler.removeCallbacks(reorderPress)
+                if (reordering) {
+                    endReorder(e.actionMasked == MotionEvent.ACTION_UP)
+                    return true
+                }
+            }
+        }
+        return springTouch(v, e)
+    }
+
+    /** The stock QuickSpace / search row is pinned to the first page: that page stays first. */
+    private fun firstPagePinned(): Boolean {
+        val pinned = workspace.field("mFirstPagePinnedItem") as? View ?: return false
+        val first = pageViews().firstOrNull() ?: return false
+        var p: android.view.ViewParent? = pinned.parent
+        while (p != null) {
+            if (p === first) return true
+            p = p.parent
+        }
+        return false
+    }
+
+    private fun minSlot() = if (firstPagePinned()) 1 else 0
+
+    private fun startReorder() {
+        val from = rPending
+        val pages = pageViews()
+        if (closing || !pagesMode || busy || reordering || from !in pages.indices || pages.size < 2) return
+        if (from < minSlot()) {
+            toast("This page can't be moved")
+            return
+        }
+        val holder = panelRow ?: return
+        val card = holder.getChildAt(from) ?: return
+        reordering = true
+        rFrom = from
+        rTo = from
+        rCard = card
+        rScroll0 = panel?.scrollX ?: 0
+        rSlot = if (holder.childCount > 1) (holder.getChildAt(1).left - holder.getChildAt(0).left).toFloat() else card.width + dp(14f)
+        cards.getOrNull(from)?.thumb?.let {
+            it.cancelPendingInputEvents()
+            it.isPressed = false
+            it.animate().cancel()
+            it.scaleX = 1f
+            it.scaleY = 1f
+        }
+        panel?.requestDisallowInterceptTouchEvent(true)
+        try {
+            activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        } catch (_: Throwable) {
+        }
+        card.animate().cancel()
+        card.translationZ = dp(14f)
+        card.animate().scaleX(1.1f).scaleY(1.1f).alpha(0.95f).setDuration(160).setInterpolator(DecelerateInterpolator()).start()
+        handler.removeCallbacks(reorderTick)
+        handler.post(reorderTick)
+    }
+
+    /** Near the left / right edge of the strip while dragging: the strip scrolls on its own. */
+    private fun autoScroll() {
+        val sv = panel ?: return
+        val loc = IntArray(2)
+        sv.getLocationOnScreen(loc)
+        val edge = dp(70f)
+        val step = when {
+            rRawX < loc[0] + edge -> -dp(9f)
+            rRawX > loc[0] + sv.width - edge -> dp(9f)
+            else -> 0f
+        }
+        if (step != 0f) sv.scrollBy(step.toInt(), 0)
+    }
+
+    private fun updateReorder() {
+        val holder = panelRow ?: return
+        val card = rCard ?: return
+        val sv = panel ?: return
+        val n = pageViews().size
+        val dx = (rRawX - rDownX) + (sv.scrollX - rScroll0)
+        card.translationX = dx
+        val center = card.left + card.width / 2f + dx
+        var to = 0
+        for (i in 0 until n) {
+            if (i == rFrom) continue
+            val c = holder.getChildAt(i) ?: continue
+            if (c.left + c.width / 2f < center) to++
+        }
+        to = to.coerceIn(minSlot(), (n - 1).coerceAtLeast(0))
+        if (to != rTo) {
+            rTo = to
+            try {
+                activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            } catch (_: Throwable) {
+            }
+            shiftOthers()
+        }
+    }
+
+    /** The cards between the old and the new slot step aside. */
+    private fun shiftOthers() {
+        val holder = panelRow ?: return
+        val n = pageViews().size
+        for (i in 0 until n) {
+            if (i == rFrom) continue
+            val c = holder.getChildAt(i) ?: continue
+            val t = when {
+                rFrom < rTo && i in (rFrom + 1)..rTo -> -rSlot
+                rFrom > rTo && i in rTo until rFrom -> rSlot
+                else -> 0f
+            }
+            c.animate().cancel()
+            c.animate().translationX(t).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
+        }
+    }
+
+    private fun endReorder(commit: Boolean) {
+        val card = rCard
+        val holder = panelRow
+        val from = rFrom
+        val to = if (commit) rTo else rFrom
+        reordering = false
+        rCard = null
+        handler.removeCallbacks(reorderTick)
+        if (card == null || holder == null) return
+        val n = pageViews().size
+        if (to == from) {
+            // nothing moved: everything glides back
+            for (i in 0 until n) holder.getChildAt(i)?.animate()?.translationX(0f)?.setDuration(180)?.start()
+            card.animate().translationX(0f).alpha(1f).scaleX(CARD_IDLE_SCALE).scaleY(CARD_IDLE_SCALE).setDuration(180)
+                .withEndAction { card.translationZ = 0f; syncAfterReorder(false) }.start()
+            return
+        }
+        val target = (holder.getChildAt(to).left - holder.getChildAt(from).left).toFloat()
+        busy = true
+        card.animate().translationX(target).alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                card.translationZ = 0f
+                val ok = Guard.run(TAG, false) { reorderPages(from, to) }
+                busy = false
+                if (!ok) toast("Can't move this page")
+                syncAfterReorder(ok)
+            }.start()
+    }
+
+    private fun syncAfterReorder(rebuild: Boolean) {
+        if (!pagesMode || closing) return
+        if (rebuild) {
+            fillPanel()
+        } else {
+            selected = -1
+            syncSelection()
+        }
+    }
+
+    private fun cancelReorder() {
+        handler.removeCallbacks(reorderPress)
+        handler.removeCallbacks(reorderTick)
+        reordering = false
+        rCard = null
+    }
+
+    /**
+     * Moves page [from] to index [to]. The launcher keeps the order of the pages as the sorted screen ids of the items, so the
+     * ids stay as they are (same set, same order) and the PAGES swap ids instead: every item of a moved page is written to
+     * the database with its new screen id, the page views are re-ordered in the workspace, and the "default page" follows
+     * its page to the new id.
+     */
+    private fun reorderPages(from: Int, to: Int): Boolean {
+        val ws = workspace as? ViewGroup ?: return false
+        val pages = pageViews()
+        if (from == to || from !in pages.indices || to !in pages.indices || ws.childCount != pages.size) return false
+        if (from < minSlot() || to < minSlot()) return false
+        val ids = pages.indices.map { screenIdOf(it) }
+        if (ids.any { it < 0 }) return false
+        val sorted = ids.sorted()
+        val order = pages.toMutableList()
+        order.add(to, order.removeAt(from))
+        val idOf = HashMap<View, Int>()
+        pages.forEachIndexed { i, v -> idOf[v] = ids[i] }
+        val remap = HashMap<Int, Int>() // old screen id -> new screen id
+        order.forEachIndexed { p, v -> remap[idOf[v]!!] = sorted[p] }
+
+        val map = ws.field("mWorkspaceScreens") ?: return false
+        val writer = activity.call("getModelWriter")
+        val current = pages.getOrNull(pageIndex())
+
+        // 1) data: the items of every page whose id changes
+        order.forEachIndexed { p, v ->
+            val oldId = idOf[v]!!
+            val newId = sorted[p]
+            if (oldId == newId) return@forEachIndexed
+            for (item in pageItems(v)) {
+                val info = item.tag ?: continue
+                val container = (info.field("container") as? Int) ?: -100
+                val cx = (info.field("cellX") as? Int) ?: 0
+                val cy = (info.field("cellY") as? Int) ?: 0
+                writer.call("addOrMoveItemInDatabase", info, container, newId, cx, cy)
+                try {
+                    info.javaClass.findField("screenId")?.set(info, newId)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        // 2) the launcher's own id -> page table
+        order.forEachIndexed { p, v -> map.call("put", sorted[p], v) }
+        // 3) the views: re-attached in the new order without the add / remove callbacks (page dots, current page ...)
+        val detachAll = ViewGroup::class.java.getDeclaredMethod("detachAllViewsFromParent").apply { isAccessible = true }
+        val attach = ViewGroup::class.java.getDeclaredMethod(
+            "attachViewToParent", View::class.java, Int::class.javaPrimitiveType, ViewGroup.LayoutParams::class.java
+        ).apply { isAccessible = true }
+        val params = order.map { it.layoutParams }
+        detachAll.invoke(ws)
+        order.forEachIndexed { i, v -> attach.invoke(ws, v, i, params[i]) }
+        ws.requestLayout()
+        ws.invalidate()
+        // the moved page is the one on screen afterwards
+        ws.call("setCurrentPage", to)
+        // 4) default page keeps pointing at the same page
+        val prefs = activity.getSharedPreferences(PAGE_PREFS, Context.MODE_PRIVATE)
+        val savedDefault = prefs.getInt(KEY_DEFAULT_SCREEN, -1)
+        val mapped = remap[savedDefault]
+        if (savedDefault >= 0 && mapped != null && mapped != savedDefault) prefs.edit().putInt(KEY_DEFAULT_SCREEN, mapped).apply()
+        GlassLog.i("pages reordered $from -> $to, ids $ids -> ${order.map { remap[idOf[it]!!] }} (was current: ${pages.indexOf(current)})")
+        try {
+            activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        } catch (_: Throwable) {
+        }
+        refreshBadges()
+        return true
     }
 
     // ------------------------------------------------------------------ x badges, uninstall / delete folder
@@ -2143,7 +2434,10 @@ internal class HomeEditBar private constructor(
         private const val RECEDE_DIM = 0.14f
         private const val PAGES_SCALE = 0.85f // workspace size while the page cards are open (tune: smaller = more room)
         private const val PAGES_LIFT = 34f // dp, only used until the real size is measured
-        private const val PAGES_GAP = 10f // dp between the shrunken home screen and the page cards
+        private const val PAGES_GAP = 14f // dp: free room between the home-screen card and the page cards
+        private const val PAGES_TOP = 12f // dp: free room between the status bar and the home-screen card
+        private const val PAGES_MAX = 0.86f // biggest size of the home-screen card
+        private const val REORDER_HOLD_MS = 340L // hold a page card this long to lift it
         private const val CARD_IDLE_SCALE = 0.94f
 
         // x badges
@@ -2238,6 +2532,30 @@ internal class HomeEditBar private constructor(
             }
             ws.postDelayed(snap, 60L)
             ws.postDelayed(snap, 380L)
+        }
+
+        /** Page index of the chosen default page (0 when none is chosen or it no longer exists). */
+        fun defaultPageIndexOf(ws: View): Int {
+            val id = ws.context.getSharedPreferences(PAGE_PREFS, Context.MODE_PRIVATE).getInt(KEY_DEFAULT_SCREEN, -1)
+            if (id < 0) return 0
+            val idx = (ws.call("getPageIndexForScreenId", id) as? Int) ?: -1
+            return if (idx >= 0) idx else 0
+        }
+
+        private val openedOnDefault = java.util.WeakHashMap<View, Boolean>()
+
+        /** First bind of a workspace (cold start): open on the chosen default page instead of page 0. */
+        fun openOnDefaultPage(ws: View) {
+            if (openedOnDefault.put(ws, true) != null) return
+            val go = Runnable {
+                Guard.run(TAG, Unit) {
+                    val idx = defaultPageIndexOf(ws)
+                    val now = (ws.call("getNextPage") as? Int) ?: 0
+                    if (idx > 0 && now == 0 && !isShown()) ws.call("setCurrentPage", idx)
+                }
+            }
+            go.run()
+            ws.postDelayed(go, 400L) // the launcher may still put the first page back right after the bind
         }
 
         fun dismissCurrent(animated: Boolean) {

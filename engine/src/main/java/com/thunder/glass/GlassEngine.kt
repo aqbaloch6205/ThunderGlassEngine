@@ -882,6 +882,14 @@ object GlassEngine {
     @JvmStatic
     fun isHomeEditBarShown(): Boolean = Guard.run(TAG, false) { HomeEditBar.isShown() }
 
+    /** Workspace.moveToDefaultScreen (smali): index of the page chosen with "Default page" (0 when none / gone). */
+    @JvmStatic
+    fun defaultPageIndex(workspace: android.view.View): Int = Guard.run(TAG, 0) { HomeEditBar.defaultPageIndexOf(workspace) }
+
+    /** Workspace.restoreInstanceStateForRemainingPages (smali, end of the first bind): open on the default page. */
+    @JvmStatic
+    fun onWorkspaceBound(workspace: android.view.View) = Guard.run(TAG, Unit) { HomeEditBar.openOnDefaultPage(workspace) }
+
     @Volatile
     private var lastEditedName: String? = null
 
