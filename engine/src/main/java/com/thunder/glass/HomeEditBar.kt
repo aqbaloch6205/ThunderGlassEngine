@@ -38,6 +38,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowInsets
 import android.view.animation.AccelerateInterpolator
@@ -835,6 +836,7 @@ internal class HomeEditBar private constructor(
         if (finished) return
         finished = true
         closing = true
+        removing = false
         pagesP = 0f
         refreshBackGesture()
         handler.removeCallbacks(longPress)
@@ -1495,7 +1497,7 @@ internal class HomeEditBar private constructor(
         a.start()
     }
 
-    private fun fillPanel() {
+    private fun fillPanel(smooth: Boolean = false) {
         val holder = panelRow ?: return
         holder.removeAllViews()
         cards.clear()
@@ -1514,8 +1516,26 @@ internal class HomeEditBar private constructor(
         val side = ((sheetW - thumbW) / 2 - dpi(7f)).coerceAtLeast(dpi(8f))
         holder.setPadding(side, 0, side, 0)
         selected = -1
+        smoothRefill = smooth
         syncSelection()
+        smoothRefill = false
         panel?.post { updateCoverflow() }
+    }
+
+    /** A freshly built card grows in (iOS pop): from 0.6 and transparent to full size. */
+    private fun popCardIn(index: Int) {
+        val holder = panelRow ?: return
+        val c = holder.getChildAt(index) ?: return
+        c.pivotX = c.width / 2f
+        c.pivotY = 0f
+        c.alpha = 0f
+        c.scaleX = 0.6f
+        c.scaleY = 0.6f
+        c.post {
+            c.pivotX = c.width / 2f
+            c.animate().cancel()
+            c.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(IOS).start()
+        }
     }
 
     private fun cardParams(w: Int) = LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -1641,10 +1661,10 @@ internal class HomeEditBar private constructor(
 
     /** Blue frame + blue name on the page that is on screen. */
     private fun syncSelection() {
-        if (reordering) return
+        if (reordering || removing) return
         val cur = pageIndex()
         if (cur == selected) return
-        val first = selected < 0
+        val first = selected < 0 && !smoothRefill
         selected = cur
         applySelection(cur, !first)
     }
@@ -1664,6 +1684,8 @@ internal class HomeEditBar private constructor(
 
     private var scrollAnim: ValueAnimator? = null
     private var stripFinger = false
+    private var removing = false // a page is being removed: the strip must not re-centre on stale cards
+    private var smoothRefill = false // the next fillPanel() glides to the selected card instead of jumping
     private val stripSnap = Runnable { Guard.run(TAG, Unit) { snapStripToCard() } }
 
     /** Strip stopped between two cards: glide so the nearest card sits in the middle (one clean step, nothing half cut). */
@@ -1871,11 +1893,11 @@ internal class HomeEditBar private constructor(
             return
         }
         handler.postDelayed({
+            val idx = (ws.call("getPageIndexForScreenId", id) as? Int) ?: -1
             if (pagesMode) {
                 fillPanel()
-                panel?.let { p -> p.postDelayed({ p.fullScroll(View.FOCUS_RIGHT) }, 40L) }
+                if (idx >= 0) popCardIn(idx)
             }
-            val idx = (ws.call("getPageIndexForScreenId", id) as? Int) ?: -1
             if (idx >= 0) goToPage(idx)
         }, 160L)
     }
@@ -1895,7 +1917,7 @@ internal class HomeEditBar private constructor(
         val items = pageItems(pages[index])
         val id = screenIdOf(index)
         if (items.isEmpty()) {
-            removePage(items, id)
+            removePage(items, id, pages[index], index)
             return
         }
         // OEM behaviour: nothing is lost. Everything on the page moves to free spots on the other pages; if there is not
@@ -1968,7 +1990,10 @@ internal class HomeEditBar private constructor(
         val writer = activity.call("getModelWriter") ?: return
         val from = pageViews().getOrNull(index) as? ViewGroup ?: return
         busy = true
-        plan.forEach { it.view.animate().cancel(); it.view.animate().alpha(0f).setDuration(120).start() }
+        plan.forEach {
+            it.view.animate().cancel()
+            it.view.animate().alpha(0f).scaleX(0.7f).scaleY(0.7f).setDuration(150).setInterpolator(IOS).start()
+        }
         handler.postDelayed({
             try {
                 for (m in plan) {
@@ -1977,19 +2002,22 @@ internal class HomeEditBar private constructor(
                     writer.call("moveItemInDatabase", m.info, -100, m.screenId, m.x, m.y)
                     ws.call("addInScreen", v, -100, m.screenId, m.x, m.y, (m.info.field("spanX") as? Int) ?: 1, (m.info.field("spanY") as? Int) ?: 1)
                     v.alpha = 0f
-                    v.animate().alpha(1f).setDuration(260).setInterpolator(IOS).start()
+                    v.scaleX = 0.6f
+                    v.scaleY = 0.6f
+                    v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(340).setInterpolator(IOS).start()
                 }
             } catch (t: Throwable) {
                 GlassLog.e("home edit bar: moving page items failed", t)
             }
-            removePage(emptyList(), pageId)
+            removePage(emptyList(), pageId, from, index)
             toast("Moved ${plan.size} ${if (plan.size == 1) "item" else "items"} to other pages")
-        }, 140L)
+        }, 160L)
     }
 
-    private fun removePage(items: List<View>, screenId: Int) {
+    private fun removePage(items: List<View>, screenId: Int, pageView: View? = null, cardIndex: Int = -1) {
         val ws = workspace ?: return
         busy = true
+        removing = true
         // the launcher strips EVERY empty page after a removal; for the next moments only this one may go (see canStrip)
         holdStrip(screenId)
         items.forEach { it.animate().cancel(); it.animate().scaleX(0.1f).scaleY(0.1f).alpha(0f).setDuration(190).start() }
@@ -1998,14 +2026,114 @@ internal class HomeEditBar private constructor(
                 val info = v.tag ?: continue
                 activity.call("removeItem", v, info, true, "home edit bar remove page")
             }
-            // the page is empty now: let the launcher drop it (canStrip keeps the other empty pages)
-            ws.call("removeExtraEmptyScreenDelayed", 0, true, Runnable { })
+            // 1) the card folds away in the strip and the page shrinks, while the cards behind it slide over
+            val animated = Guard.run(TAG, false) { animatePageOut(pageView, cardIndex) }
             handler.postDelayed({
-                busy = false
-                refreshBadges()
-                if (pagesMode) fillPanel()
-            }, 700L)
+                // 2) the launcher drops the empty page; the pages next to it glide to their new places (no jump)
+                val wsg = ws as? ViewGroup
+                val before = HashMap<View, Float>()
+                val beforeCount = pageViews().size
+                if (wsg != null) for (pg in pageViews()) before[pg] = pagePos(wsg, pg)
+                ws.call("removeExtraEmptyScreenDelayed", 0, true, Runnable { })
+                if (wsg != null) glidePagesAfterRemoval(wsg, before, beforeCount)
+                handler.postDelayed({
+                    busy = false
+                    removing = false
+                    refreshBadges()
+                    // if the launcher kept the page after all, it must not stay shrunk / transparent
+                    pageView?.let {
+                        if (it.parent != null) {
+                            it.animate().cancel()
+                            it.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(IOS).start()
+                        }
+                    }
+                    if (pagesMode) fillPanel(true)
+                }, FLIP_MS + 80L)
+            }, if (animated) OUT_MS else 0L)
         }, if (items.isEmpty()) 0L else 210L)
+    }
+
+    /** Where a workspace page is on screen (inside the workspace), translation included. */
+    private fun pagePos(ws: ViewGroup, p: View): Float = p.left + p.translationX - ws.scrollX
+
+    /** Card [cardIndex] folds away (shrinks, fades, floats up a little) and the ones after it slide over; the page itself shrinks. */
+    private fun animatePageOut(pageView: View?, cardIndex: Int): Boolean {
+        var any = false
+        pageView?.let {
+            it.animate().cancel()
+            it.animate().alpha(0f).scaleX(0.82f).scaleY(0.82f).setDuration(OUT_MS).setInterpolator(IOS).start()
+            any = true
+        }
+        val holder = panelRow
+        if (pagesMode && holder != null && cardIndex in 0 until holder.childCount) {
+            val card = holder.getChildAt(cardIndex)
+            val lp = card.layoutParams as? ViewGroup.MarginLayoutParams
+            val slot = (card.width + (lp?.marginStart ?: 0) + (lp?.marginEnd ?: 0)).toFloat()
+            card.pivotX = card.width / 2f
+            card.pivotY = card.height * 0.35f
+            card.animate().cancel()
+            card.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).translationY(-dp(18f)).setDuration(OUT_MS).setInterpolator(IOS).start()
+            for (i in cardIndex + 1 until holder.childCount) {
+                holder.getChildAt(i)?.animate()?.cancel()
+                holder.getChildAt(i)?.animate()?.translationX(-slot)?.setDuration(OUT_MS + 80L)?.setInterpolator(IOS)?.start()
+            }
+            any = true
+        }
+        return any
+    }
+
+    /**
+     * FLIP: [before] holds where every page was. As soon as the launcher has really dropped the page (first frame after it,
+     * before anything is drawn) each remaining page is put back where the eye last saw it and then glides to its new place.
+     * Without this the pages jump by one page width.
+     */
+    private fun glidePagesAfterRemoval(ws: ViewGroup, before: Map<View, Float>, beforeCount: Int) {
+        val vto = ws.viewTreeObserver
+        if (!vto.isAlive) return
+        var frames = 0
+        val l = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                frames++
+                val now = pageViews()
+                val dropped = now.size < beforeCount
+                if (!dropped && frames < 45) return true
+                val t = ws.viewTreeObserver
+                if (t.isAlive) t.removeOnPreDrawListener(this)
+                if (dropped) Guard.run(TAG, Unit) { startGlide(ws, before, now) }
+                return true
+            }
+        }
+        vto.addOnPreDrawListener(l)
+    }
+
+    private fun startGlide(ws: ViewGroup, before: Map<View, Float>, now: List<View>) {
+        val views = ArrayList<View>()
+        val bases = ArrayList<Float>()
+        val offs = ArrayList<Float>()
+        for (p in now) {
+            val old = before[p] ?: continue
+            val off = old - pagePos(ws, p)
+            if (abs(off) < 1f) continue
+            views += p
+            bases += p.translationX
+            offs += off
+            p.translationX = p.translationX + off
+        }
+        if (views.isEmpty()) return
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = FLIP_MS
+            interpolator = IOS
+            addUpdateListener {
+                val k = 1f - it.animatedFraction
+                for (i in views.indices) views[i].translationX = bases[i] + offs[i] * k
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private fun settle() { for (i in views.indices) views[i].translationX = bases[i] }
+                override fun onAnimationEnd(a: Animator) = settle()
+                override fun onAnimationCancel(a: Animator) = settle()
+            })
+            start()
+        }
     }
 
     private fun setDefaultPage(index: Int) {
@@ -3017,6 +3145,8 @@ internal class HomeEditBar private constructor(
         private const val PAGES_TOP = 12f // dp: free room between the status bar and the home-screen card
         private const val PAGES_MAX = 0.86f // biggest size of the home-screen card
         private const val REORDER_HOLD_MS = 340L // hold a page card this long to lift it
+        private const val OUT_MS = 300L // a removed page folds away (card + page)
+        private const val FLIP_MS = 420L // the pages beside it glide into place
         private const val COVER_MIN = 0.78f // size of a card one step away from the middle (the middle one is 1)
         private const val SHAKE_G = 2.5f // force (in g) that counts as one shake hit
         private const val SHAKE_HITS = 3 // hits within a second = a shake
