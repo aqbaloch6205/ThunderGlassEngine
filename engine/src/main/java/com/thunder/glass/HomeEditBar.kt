@@ -399,7 +399,7 @@ internal class HomeEditBar private constructor(
                     }
                 }
                 if (!driveScale) applyPageHighlight(1f)
-                if (pagesP > 0.01f || ghosts.isNotEmpty()) Guard.run(TAG, Unit) { updateGhosts() }
+                if (pagesP > 0.01f || ghostLayer != null) Guard.run(TAG, Unit) { updateGhosts() }
                 if (hideRemove) hideDropTargets()
                 // the dock stays away while dragging too (unless the old behaviour is switched on)
                 if (barShown && (!dragging || !dockOnDrag) && animator == null) {
@@ -1186,6 +1186,7 @@ internal class HomeEditBar private constructor(
         )
         GlassEngine.attach(scroll, PrefKeys.POPUP)
         // as soon as the cards are laid out: shrink the home screen so its bottom edge sits PAGES_GAP above them
+        var fittedH = 0
         scroll.viewTreeObserver.addOnGlobalLayoutListener(object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
             override fun onGlobalLayout() {
                 if (scroll.height <= 0) return
@@ -1193,12 +1194,26 @@ internal class HomeEditBar private constructor(
                     scroll.viewTreeObserver.removeOnGlobalLayoutListener(this)
                 } catch (_: Throwable) {
                 }
-                Guard.run(TAG, Unit) { fitWorkspaceAboveCards(scroll) }
+                // normally already right (measured below, before the animation); only fix a real difference
+                if (abs(scroll.height - fittedH) > dpi(3f)) Guard.run(TAG, Unit) { fitWorkspaceAboveCards(scroll.height) }
             }
         })
         panel = scroll
         panelRow = holder
         fillPanel()
+        // measure the sheet NOW and size the home-screen card for it before the first animation frame: the card then
+        // moves straight to its final size instead of jumping when the layout arrives half way through the animation
+        val sheetW = rootView.width - dpi(20f)
+        if (sheetW > 0) {
+            Guard.run(TAG, Unit) {
+                scroll.measure(
+                    View.MeasureSpec.makeMeasureSpec(sheetW, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                fittedH = scroll.measuredHeight
+                if (fittedH > 0) fitWorkspaceAboveCards(fittedH)
+            }
+        }
         animatePages(true) { }
         handler.removeCallbacks(pagesTicker)
         handler.postDelayed(pagesTicker, 220L)
@@ -1208,7 +1223,7 @@ internal class HomeEditBar private constructor(
      * Home screen as one card centred in the free space between the status bar and the page cards (OEM style): the card is
      * sized to fit that space (at most [PAGES_MAX]) and moved so equal room is left above and below it.
      */
-    private fun fitWorkspaceAboveCards(sheet: View) {
+    private fun fitWorkspaceAboveCards(sheetH: Int) {
         val ws = workspace ?: return
         val r = root ?: return
         val parent = ws.parent as? View ?: return
@@ -1223,7 +1238,7 @@ internal class HomeEditBar private constructor(
         val pt = if (hasPage) page!!.top.toFloat() else 0f
         val pb = if (hasPage) page!!.bottom.toFloat() else ws.height.toFloat()
         val areaTop = rl[1] + topInset + dp(PAGES_TOP)
-        val areaBottom = rl[1] + r.height - barBottom - sheet.height - dp(PAGES_GAP)
+        val areaBottom = rl[1] + r.height - barBottom - sheetH - dp(PAGES_GAP)
         val total = ((areaBottom - areaTop) / (pb - pt).coerceAtLeast(1f)).coerceIn(0.55f, PAGES_MAX)
         // screen y of a point at local y: base + wsTy - lift + pivotY + (y - pivotY) * total
         val base = pl[1] + ws.top + wsTy
@@ -1358,11 +1373,24 @@ internal class HomeEditBar private constructor(
             }
         }
         val btn = dpi(BTN_DP)
-        val bar = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val pad = dpi(CAPSULE_PAD)
+        // OEM style: home + close sit together in ONE small glass capsule centred above the page. Same place and size on
+        // every card (no buttons in the corners), the default page's house is a blue disc inside it.
+        val bar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(40f)
+                setColor(if (night) Color.argb(58, 255, 255, 255) else Color.argb(90, 40, 44, 56))
+                setStroke(dpi(1f), Color.argb(70, 255, 255, 255))
+            }
+        }
         val home = ImageView(activity).apply {
             scaleType = ImageView.ScaleType.CENTER
             setImageDrawable(Glyph(KIND_DEFAULT, (btn * 0.56f).toInt()).also { it.on = isDefault })
-            background = glassDisc(isDefault)
+            if (isDefault) background = glassDisc(true)
             isClickable = true
             setOnClickListener { setDefaultPage(index) }
             setOnTouchListener { v, ev -> springTouch(v, ev) }
@@ -1370,19 +1398,15 @@ internal class HomeEditBar private constructor(
         val close = ImageView(activity).apply {
             scaleType = ImageView.ScaleType.CENTER
             setImageDrawable(Glyph(KIND_CLOSE, (btn * 0.46f).toInt()))
-            background = glassDisc(false)
             isClickable = true
             setOnClickListener { askRemovePageAt(index) }
             setOnTouchListener { v, ev -> springTouch(v, ev) }
         }
-        // home on the left edge of the preview, close on the right edge: same line, same inset on every card
         bar.addView(home, LinearLayout.LayoutParams(btn, btn))
-        bar.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
-        bar.addView(close, LinearLayout.LayoutParams(btn, btn))
-        top.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        bar.addView(close, LinearLayout.LayoutParams(btn, btn).apply { marginStart = dpi(2f) })
+        top.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
             bottomMargin = dpi(9f)
-            marginStart = dpi(2f)
-            marginEnd = dpi(2f)
         })
 
         val thumb = PageThumb(page).apply {
@@ -1415,8 +1439,8 @@ internal class HomeEditBar private constructor(
             setOnClickListener { addPage() }
             setOnTouchListener { v, ev -> springTouch(v, ev) }
         }
-        val btn = dpi(BTN_DP)
-        card.addView(View(activity), LinearLayout.LayoutParams(btn, btn).apply { bottomMargin = dpi(9f) }) // same height as the others' buttons
+        val capsuleH = dpi(BTN_DP) + 2 * dpi(CAPSULE_PAD)
+        card.addView(View(activity), LinearLayout.LayoutParams(1, capsuleH).apply { bottomMargin = dpi(9f) }) // same height as the others' capsule
         val box = FrameLayout(activity).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -1642,24 +1666,27 @@ internal class HomeEditBar private constructor(
         }
         if (index !in pages.indices) return
         val items = pageItems(pages[index])
+        val id = screenIdOf(index)
         if (items.isEmpty()) {
-            removePage(items)
+            removePage(items, id)
             return
         }
         val msg = "The ${items.size} ${if (items.size == 1) "item" else "items"} on it will be removed from your Home screen. Apps stay in the app drawer."
-        confirm("Remove this page?", "Page ${index + 1}", msg, null, "Remove") { removePage(items) }
+        confirm("Remove this page?", "Page ${index + 1}", msg, null, "Remove") { removePage(items, id) }
     }
 
-    private fun removePage(items: List<View>) {
+    private fun removePage(items: List<View>, screenId: Int) {
         val ws = workspace ?: return
         busy = true
+        // the launcher strips EVERY empty page after a removal; for the next moments only this one may go (see canStrip)
+        holdStrip(screenId)
         items.forEach { it.animate().cancel(); it.animate().scaleX(0.1f).scaleY(0.1f).alpha(0f).setDuration(190).start() }
         handler.postDelayed({
             for (v in items) {
                 val info = v.tag ?: continue
                 activity.call("removeItem", v, info, true, "home edit bar remove page")
             }
-            // the page is empty now: let the launcher drop it (it strips every empty page)
+            // the page is empty now: let the launcher drop it (canStrip keeps the other empty pages)
             ws.call("removeExtraEmptyScreenDelayed", 0, true, Runnable { })
             handler.postDelayed({
                 busy = false
@@ -1691,87 +1718,116 @@ internal class HomeEditBar private constructor(
     // ------------------------------------------------------------------ neighbour pages
     //
     // With the cards open the home screen is small enough to show a slice of the pages next to the current one, but the
-    // launcher only draws the current page while it is at rest. So the two neighbours are drawn by hand: a "ghost" view
-    // draws the real page view (live icons, folders, badges) at exactly the place the launcher would put it. While the
-    // launcher scrolls it draws them itself, the ghosts step aside then.
+    // launcher culls every page outside its own viewport (it only knows the unscaled size). Those pages are drawn by hand
+    // by one layer, at the launcher's exact position, split geometrically so the two never need to hand over.
 
-    private inner class Ghost : View(activity) {
-        var page: View? = null
+    /**
+     * One full-screen layer that draws the pages the launcher does not draw itself, at exactly the place and size the launcher
+     * would put them. The position is read at DRAW time (not one frame earlier), so while the pages scroll the neighbours move
+     * in lockstep with the launcher's own pages. The split is purely geometric: a page that touches the launcher's viewport is
+     * the launcher's, a page completely outside it is ours. So nothing is handed over when a swipe starts or ends, there is
+     * nothing to flash, and nothing is drawn twice (except a thin [GHOST_OVERLAP] strip, so there can never be a gap).
+     */
+    private inner class GhostLayer : View(activity) {
         var dimColor = 0
+        private val a = IntArray(2)
+        private val b = IntArray(2)
 
         override fun onDraw(canvas: Canvas) {
-            val p = page ?: return
-            if (p.width <= 0) return
-            if (dimColor == 0) {
+            val ws = workspace as? ViewGroup ?: return
+            val r = root ?: return
+            val parent = ws.parent as? View ?: return
+            if (ws.width <= 0 || width <= 0) return
+            parent.getLocationOnScreen(a)
+            r.getLocationOnScreen(b)
+            val sx = ws.scaleX
+            val sy = ws.scaleY
+            val px = ws.pivotX
+            val py = ws.pivotY
+            val viewW = ws.width.toFloat()
+            val tol = dp(GHOST_OVERLAP)
+            val ox = a[0] - b[0] + ws.left + ws.translationX + px
+            val oy = a[1] - b[1] + ws.top + ws.translationY + py
+            val scrollX = ws.scrollX
+            val scrollY = ws.scrollY
+            var layer = -1
+            for (p in pageViews()) {
+                if (p.width <= 0 || p.height <= 0) continue
+                val lx = p.left + p.translationX - scrollX
+                val ly = p.top + p.translationY - scrollY
+                val right = lx + p.width
+                if (right > tol && lx < viewW - tol) continue // touches the viewport: the launcher draws it
+                val sl = ox + (lx - px) * sx
+                val sr = ox + (right - px) * sx
+                if (sr < 0f || sl > width) continue // nowhere near the screen
+                if (layer < 0) layer = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
+                val c = canvas.save()
+                canvas.translate(ox, oy)
+                canvas.scale(sx, sy)
+                canvas.translate(lx - px, ly - py)
+                canvas.clipRect(0, 0, p.width, p.height)
                 p.draw(canvas)
-                return
+                canvas.restoreToCount(c)
             }
-            // same soft dim the launcher's own pages get from the edit-mode backdrop
-            val sc = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
-            p.draw(canvas)
-            canvas.drawColor(dimColor, PorterDuff.Mode.SRC_ATOP)
-            canvas.restoreToCount(sc)
+            if (layer >= 0) {
+                // same soft dim the launcher's own pages get from the edit-mode backdrop
+                if (dimColor != 0) canvas.drawColor(dimColor, PorterDuff.Mode.SRC_ATOP)
+                canvas.restoreToCount(layer)
+            }
         }
     }
 
-    private val ghosts = ArrayList<Ghost>(2)
+    private var ghostLayer: GhostLayer? = null
     private var ghostInvAt = 0L
+    private var gScrollX = Int.MIN_VALUE
+    private var gSx = 0f
+    private var gSy = 0f
+    private var gTx = 0f
+    private var gTy = 0f
+    private var gDim = -1
+    private var gCount = -1
 
     private fun updateGhosts() {
         val ws = workspace as? ViewGroup ?: return
         val r = root ?: return
-        val parent = ws.parent as? View ?: return
-        val show = pagesP > 0.01f && !closing && ws.call("isPageInTransition") != true
-        val pages = pageViews()
-        val cur = pageIndex()
-        val pl = IntArray(2)
-        parent.getLocationOnScreen(pl)
-        val rl = IntArray(2)
-        r.getLocationOnScreen(rl)
-        val now = android.os.SystemClock.uptimeMillis()
-        val refresh = now - ghostInvAt > 120L
-        if (refresh) ghostInvAt = now
-        val dimNow = Color.argb(dim, 0, 0, 0)
-        for (k in 0..1) {
-            val page = pages.getOrNull(if (k == 0) cur - 1 else cur + 1)
-            if (page == null || page.width <= 0 || !show) {
-                ghosts.getOrNull(k)?.visibility = View.INVISIBLE
-                continue
-            }
-            while (ghosts.size <= k) {
-                val g = Ghost()
-                ghosts += g
-                g.visibility = View.INVISIBLE
-                r.addView(g, 0, FrameLayout.LayoutParams(page.width, page.height))
-            }
-            val g = ghosts[k]
-            val lp = g.layoutParams
-            if (lp.width != page.width || lp.height != page.height) {
-                g.layoutParams = FrameLayout.LayoutParams(page.width, page.height)
-            }
-            val sx = ws.scaleX
-            val sy = ws.scaleY
-            val lx = (page.left - ws.scrollX).toFloat()
-            val ly = (page.top - ws.scrollY).toFloat()
-            g.pivotX = 0f
-            g.pivotY = 0f
-            g.scaleX = sx
-            g.scaleY = sy
-            g.x = pl[0] - rl[0] + ws.left + ws.translationX + ws.pivotX + (lx - ws.pivotX) * sx
-            g.y = pl[1] - rl[1] + ws.top + ws.translationY + ws.pivotY + (ly - ws.pivotY) * sy
-            g.alpha = (pagesP * recedeP).coerceIn(0f, 1f)
-            var redraw = refresh
-            if (g.page !== page) { g.page = page; redraw = true }
-            if (g.dimColor != dimNow) { g.dimColor = dimNow; redraw = true }
-            if (g.visibility != View.VISIBLE) { g.visibility = View.VISIBLE; redraw = true }
-            if (redraw) g.invalidate()
+        val show = pagesP > 0.01f && !closing
+        var g = ghostLayer
+        if (!show) {
+            g?.visibility = View.INVISIBLE
+            return
         }
+        if (g == null) {
+            g = GhostLayer()
+            ghostLayer = g
+            g.visibility = View.INVISIBLE
+            r.addView(g, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        g.alpha = (pagesP * recedeP).coerceIn(0f, 1f)
+        val now = android.os.SystemClock.uptimeMillis()
+        var redraw = false
+        if (g.visibility != View.VISIBLE) { g.visibility = View.VISIBLE; redraw = true }
+        val dimNow = Color.argb(dim, 0, 0, 0)
+        if (g.dimColor != dimNow) { g.dimColor = dimNow; redraw = true }
+        // anything that moves a page on screen: redraw this very frame (the layer reads the live values while drawing)
+        if (ws.scrollX != gScrollX || ws.scaleX != gSx || ws.scaleY != gSy ||
+            ws.translationX != gTx || ws.translationY != gTy || ws.childCount != gCount || dim != gDim
+        ) {
+            gScrollX = ws.scrollX; gSx = ws.scaleX; gSy = ws.scaleY
+            gTx = ws.translationX; gTy = ws.translationY; gCount = ws.childCount; gDim = dim
+            redraw = true
+        }
+        // live content (badges, folder previews) changes without moving anything
+        if (now - ghostInvAt > 120L) { ghostInvAt = now; redraw = true }
+        if (redraw) g.invalidate()
     }
 
     private fun removeGhosts() {
-        val r = root
-        ghosts.forEach { g -> try { r?.removeView(g) } catch (_: Throwable) { } }
-        ghosts.clear()
+        val g = ghostLayer ?: return
+        ghostLayer = null
+        try {
+            root?.removeView(g)
+        } catch (_: Throwable) {
+        }
     }
 
     // ------------------------------------------------------------------ reorder pages (hold a card, drag sideways)
@@ -2601,7 +2657,9 @@ internal class HomeEditBar private constructor(
         private const val PAGES_MAX = 0.86f // biggest size of the home-screen card
         private const val REORDER_HOLD_MS = 340L // hold a page card this long to lift it
         private const val CARD_IDLE_SCALE = 0.93f
-        private const val BTN_DP = 30f // home / close discs on a page card
+        private const val BTN_DP = 30f // home / close discs inside the capsule above a page card
+        private const val CAPSULE_PAD = 3f // dp around them inside the capsule
+        private const val GHOST_OVERLAP = 14f // dp: neighbour pages are drawn this far into the launcher's own area, so no gap
         // iOS sheet curve: fast start, long soft landing (used for every move in the page cards)
         private val IOS = PathInterpolator(0.32f, 0.72f, 0f, 1f)
 
@@ -2663,6 +2721,79 @@ internal class HomeEditBar private constructor(
                 bar.refreshBackGesture()
             }
             return ok
+        }
+
+        @Volatile
+        private var stripOnly = -1
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        /** Only [screenId] may be stripped as an empty page for the next moments (-1 = no limit, the launcher's own rule). */
+        fun holdStrip(screenId: Int) {
+            stripOnly = if (screenId > 0) screenId else -1
+            mainHandler.removeCallbacksAndMessages(STRIP_TOKEN)
+            if (stripOnly >= 0) mainHandler.postAtTime({ stripOnly = -1 }, STRIP_TOKEN, android.os.SystemClock.uptimeMillis() + 2200L)
+        }
+
+        /** Workspace.canRemoveEmptyScreen (smali): may the launcher strip this empty page now? */
+        fun canStrip(screenId: Int): Boolean = stripOnly < 0 || stripOnly == screenId
+
+        private val STRIP_TOKEN = Any()
+        private val returnHooked = java.util.WeakHashMap<Activity, Boolean>()
+
+        /**
+         * Coming back to the launcher from an app (swipe up, Home, Back) opens the default page, like on the OEM launcher.
+         * Done on onStart, before the home screen is visible, with no animation. Not done when the screen was only switched
+         * off, or when the launcher was left from the edit bar (Settings / uninstall opened from it).
+         */
+        fun installReturnToDefault(ws: View) {
+            if (!ModulePrefs.boolean("home_return_default", true)) return
+            var ctx: Context? = ws.context
+            while (ctx is android.content.ContextWrapper && ctx !is Activity) ctx = ctx.baseContext
+            val activity = ctx as? Activity ?: return
+            if (returnHooked.put(activity, true) != null) return
+            var away = false
+            var skip = false
+            activity.application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+                override fun onActivityCreated(a: Activity, s: Bundle?) {}
+                override fun onActivityStarted(a: Activity) {
+                    if (a !== activity) return
+                    val go = away
+                    away = false
+                    if (go) Guard.run(TAG, Unit) { openDefaultNow(ws) }
+                }
+                override fun onActivityResumed(a: Activity) {}
+                override fun onActivityPaused(a: Activity) {
+                    if (a === activity && isShown()) skip = true
+                }
+                override fun onActivityStopped(a: Activity) {
+                    if (a !== activity) return
+                    val pm = a.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                    away = !skip && (pm?.isInteractive != false)
+                    skip = false
+                }
+                override fun onActivitySaveInstanceState(a: Activity, s: Bundle) {}
+                override fun onActivityDestroyed(a: Activity) {
+                    if (a === activity) {
+                        try {
+                            a.application.unregisterActivityLifecycleCallbacks(this)
+                        } catch (_: Throwable) {
+                        }
+                        returnHooked.remove(a)
+                    }
+                }
+            })
+        }
+
+        private fun openDefaultNow(ws: View) {
+            val act = ws.context
+            var ctx: Context? = act
+            while (ctx is android.content.ContextWrapper && ctx !is Activity) ctx = ctx.baseContext
+            val activity = ctx as? Activity ?: return
+            if (defaultScreenId(activity) < 0) return // none chosen: leave the page as it is
+            if (ws.call("workspaceInModalState") == true) return
+            val idx = defaultPageIndexOf(ws)
+            val now = (ws.call("getNextPage") as? Int) ?: (ws.call("getCurrentPage") as? Int) ?: return
+            if (idx != now) ws.call("setCurrentPage", idx)
         }
 
         /** Screen id chosen with "Default page", -1 = none (the launcher's own first page stays the default). */

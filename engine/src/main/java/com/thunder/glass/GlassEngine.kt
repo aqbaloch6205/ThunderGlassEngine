@@ -888,7 +888,14 @@ object GlassEngine {
 
     /** Workspace.restoreInstanceStateForRemainingPages (smali, end of the first bind): open on the default page. */
     @JvmStatic
-    fun onWorkspaceBound(workspace: android.view.View) = Guard.run(TAG, Unit) { HomeEditBar.openOnDefaultPage(workspace) }
+    fun onWorkspaceBound(workspace: android.view.View) = Guard.run(TAG, Unit) {
+        HomeEditBar.openOnDefaultPage(workspace)
+        HomeEditBar.installReturnToDefault(workspace)
+    }
+
+    /** Workspace.canRemoveEmptyScreen (smali): false = keep this empty page (only the page being removed is stripped). */
+    @JvmStatic
+    fun canStripScreen(screenId: Int): Boolean = Guard.run(TAG, true) { HomeEditBar.canStrip(screenId) }
 
     @Volatile
     private var lastEditedName: String? = null
