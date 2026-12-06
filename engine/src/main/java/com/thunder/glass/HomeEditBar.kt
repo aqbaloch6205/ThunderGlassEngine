@@ -121,7 +121,7 @@ internal class HomeEditBar private constructor(
     private val ticker = object : Runnable {
         override fun run() {
             if (closing) return
-            Guard.run(TAG, Unit) { refreshBadges() }
+            Guard.run(TAG, Unit) { refreshBadges(); refreshDefault() }
             handler.postDelayed(this, 450L)
         }
     }
@@ -148,6 +148,9 @@ internal class HomeEditBar private constructor(
     private var driveScale = true // the entrance animation owns the workspace scale
     private var enforcer: android.view.ViewTreeObserver.OnPreDrawListener? = null
     private val returnBar = Runnable { if (!closing && !dragging) animateBar(true) }
+
+    private var defaultGlyph: Glyph? = null
+    private var external = false // our own uninstall screen is on top: the launcher pausing is not a reason to close
 
     // edit mode extras
     private val hideRemove = ModulePrefs.boolean("home_edit_hide_remove", true)
@@ -180,8 +183,9 @@ internal class HomeEditBar private constructor(
 
         val screenW = decor.width
         val navBottom = decor.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())?.bottom ?: 0
-        val circle = minOf(dpi(62f), (screenW * 0.16f).toInt())
-        val cellW = minOf(dpi(108f), (screenW * 0.27f).toInt())
+        val list = items()
+        val cellW = minOf(dpi(108f), (screenW - dpi(12f)) / list.size)
+        val circle = minOf(dpi(62f), (cellW * 0.78f).toInt())
 
         val rootView = FrameLayout(activity).apply {
             clipChildren = false
@@ -194,7 +198,7 @@ internal class HomeEditBar private constructor(
             clipChildren = false
             clipToPadding = false
         }
-        for (item in items()) {
+        for (item in list) {
             val cell = buildCell(item, circle)
             rowView.addView(cell, LinearLayout.LayoutParams(cellW, ViewGroup.LayoutParams.WRAP_CONTENT))
             cells += cell
@@ -204,7 +208,7 @@ internal class HomeEditBar private constructor(
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            ).apply { bottomMargin = navBottom + dpi(30f) }
+            ).apply { bottomMargin = navBottom + dpi(10f) }
         )
         root = rootView
         row = rowView
@@ -238,6 +242,9 @@ internal class HomeEditBar private constructor(
     private class Item(val kind: Int, val label: String)
 
     private fun items(): List<Item> = listOf(
+        Item(KIND_ADD_PAGE, "Add page"),
+        Item(KIND_REMOVE_PAGE, "Remove page"),
+        Item(KIND_DEFAULT, "Default page"),
         Item(KIND_WALLPAPER, launcherString("styles_wallpaper_button_text", "Wallpaper & style")),
         Item(KIND_WIDGETS, launcherString("widget_button_text", "Widgets")),
         Item(KIND_SETTINGS, launcherString("settings_button_text", "Home settings"))
@@ -260,7 +267,9 @@ internal class HomeEditBar private constructor(
         }
         val icon = ImageView(activity).apply {
             scaleType = ImageView.ScaleType.CENTER
-            setImageDrawable(Glyph(item.kind, dpi(27f)))
+            val g = Glyph(item.kind, (circle * 0.44f).toInt())
+            if (item.kind == KIND_DEFAULT) defaultGlyph = g
+            setImageDrawable(g)
             // translucent grey disc; the live glass is drawn underneath it by the engine
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -273,7 +282,7 @@ internal class HomeEditBar private constructor(
         val label = TextView(activity).apply {
             text = item.label
             setTextColor(Color.WHITE)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
             gravity = Gravity.CENTER_HORIZONTAL
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -282,7 +291,7 @@ internal class HomeEditBar private constructor(
         cell.addView(
             label,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dpi(8f); marginStart = dpi(4f); marginEnd = dpi(4f) }
+                .apply { topMargin = dpi(6f); marginStart = dpi(1f); marginEnd = dpi(1f) }
         )
 
         cell.setOnTouchListener { _, e ->
@@ -698,6 +707,11 @@ internal class HomeEditBar private constructor(
             activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
         } catch (_: Throwable) {
         }
+        when (kind) {
+            KIND_ADD_PAGE -> { addPage(); return }
+            KIND_REMOVE_PAGE -> { askRemovePage(); return }
+            KIND_DEFAULT -> { setDefaultPage(); return }
+        }
         val ok = when (kind) {
             KIND_WALLPAPER -> openWallpaper()
             KIND_WIDGETS -> openWidgets()
@@ -857,9 +871,9 @@ internal class HomeEditBar private constructor(
         val lc = object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(a: Activity, s: Bundle?) {}
             override fun onActivityStarted(a: Activity) {}
-            override fun onActivityResumed(a: Activity) {}
-            override fun onActivityPaused(a: Activity) { if (a === activity) dismiss(false) }
-            override fun onActivityStopped(a: Activity) { if (a === activity) dismiss(false) }
+            override fun onActivityResumed(a: Activity) { if (a === activity) external = false }
+            override fun onActivityPaused(a: Activity) { if (a === activity && !external) dismiss(false) }
+            override fun onActivityStopped(a: Activity) { if (a === activity && !external) dismiss(false) }
             override fun onActivitySaveInstanceState(a: Activity, s: Bundle) {}
             override fun onActivityDestroyed(a: Activity) { if (a === activity) dismiss(false) }
         }
@@ -966,6 +980,106 @@ internal class HomeEditBar private constructor(
                 tracking = false
             }
         }
+    }
+
+    // ------------------------------------------------------------------ pages: add / remove / default
+
+    private fun toast(msg: String) = Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+
+    private fun pageIndex(): Int = (workspace.call("getCurrentPage") as? Int) ?: 0
+
+    private fun pageViews(): List<View> {
+        val ws = workspace as? ViewGroup ?: return emptyList()
+        val type = cellClass ?: return emptyList()
+        return (0 until ws.childCount).map { ws.getChildAt(it) }.filter { type.isInstance(it) }
+    }
+
+    /** Every icon / folder / widget on a page (anything whose tag is an ItemInfo). */
+    private fun pageItems(page: View): List<View> {
+        val container = page.call("getShortcutsAndWidgets") as? ViewGroup ?: return emptyList()
+        return (0 until container.childCount).map { container.getChildAt(it) }
+            .filter { it.tag != null && it.tag.field("itemType") is Int }
+    }
+
+    /** New empty page at the end, then scroll to it. (The launcher drops empty pages again after a drop elsewhere.) */
+    private fun addPage() {
+        val ws = workspace as? ViewGroup ?: return
+        val pages = pageViews()
+        ws.call("addExtraEmptyScreens")
+        val ids = ws.call("commitExtraEmptyScreens").call("getArray")
+        val size = (ids.call("size") as? Int) ?: 0
+        val id = if (size > 0) ids.call("get", 0) as? Int else null
+        if (id == null) {
+            // nothing was added: the last page is empty already
+            val last = pages.lastOrNull()
+            if (last != null && pageItems(last).isEmpty()) {
+                ws.call("snapToPage", pages.size - 1)
+                toast("The last page is already empty")
+            } else {
+                toast("Can't add a page")
+            }
+            return
+        }
+        handler.postDelayed({
+            val idx = (ws.call("getPageIndexForScreenId", id) as? Int) ?: -1
+            if (idx >= 0) ws.call("snapToPage", idx)
+        }, 140L)
+    }
+
+    private fun askRemovePage() {
+        if (busy) return
+        val pages = pageViews()
+        if (pages.size <= 1) {
+            toast("Can't remove the only page")
+            return
+        }
+        val idx = pageIndex().coerceIn(0, pages.size - 1)
+        val items = pageItems(pages[idx])
+        if (items.isEmpty()) {
+            removePage(idx, items)
+            return
+        }
+        val msg = "The ${items.size} ${if (items.size == 1) "item" else "items"} on it will be removed from your Home screen. Apps stay in the app drawer."
+        confirm("Remove this page?", "Page ${idx + 1}", msg, null, "Remove") { removePage(idx, items) }
+    }
+
+    private fun removePage(idx: Int, items: List<View>) {
+        val ws = workspace ?: return
+        busy = true
+        items.forEach { it.animate().cancel(); it.animate().scaleX(0.1f).scaleY(0.1f).alpha(0f).setDuration(190).start() }
+        handler.postDelayed({
+            for (v in items) {
+                val info = v.tag ?: continue
+                activity.call("removeItem", v, info, true, "home edit bar remove page")
+            }
+            // the page is empty now: let the launcher drop it (it strips every empty page)
+            ws.call("removeExtraEmptyScreenDelayed", 0, true, Runnable { })
+            handler.postDelayed({ busy = false; refreshBadges(); refreshDefault() }, 450L)
+        }, if (items.isEmpty()) 0L else 210L)
+    }
+
+    private fun currentScreenId(): Int = (workspace.call("getScreenIdForPageIndex", pageIndex()) as? Int) ?: -1
+
+    private fun setDefaultPage() {
+        val id = currentScreenId()
+        if (id < 0) {
+            toast("Not available")
+            return
+        }
+        if (id == defaultScreenId(activity)) {
+            toast("This is already the default page")
+            return
+        }
+        activity.getSharedPreferences(PAGE_PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_DEFAULT_SCREEN, id).apply()
+        refreshDefault()
+        toast("Set as default page")
+    }
+
+    /** The home glyph is filled while the page on screen is the default one. */
+    private fun refreshDefault() {
+        val g = defaultGlyph ?: return
+        val on = currentScreenId().let { it >= 0 && it == defaultScreenId(activity) }
+        if (g.on != on) g.on = on
     }
 
     // ------------------------------------------------------------------ x badges, uninstall / delete folder
@@ -1196,7 +1310,8 @@ internal class HomeEditBar private constructor(
                         onFail() // the system asks the user itself, the icon stays until it is really gone
                         if (confirmIntent != null) {
                             confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            start(confirmIntent)
+                            external = true
+                            if (!start(confirmIntent)) external = false
                         }
                         return // the real result arrives later
                     }
@@ -1228,7 +1343,11 @@ internal class HomeEditBar private constructor(
     private fun deleteIntent(pkg: String, user: UserHandle?) {
         val i = Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (user != null) i.putExtra(Intent.EXTRA_USER, user)
-        if (!start(i)) Toast.makeText(activity, "Couldn't uninstall", Toast.LENGTH_SHORT).show()
+        external = true // the system's uninstall screen pauses the launcher; edit mode must survive it
+        if (!start(i)) {
+            external = false
+            Toast.makeText(activity, "Couldn't uninstall", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun removeFromHome(v: View, info: Any) {
@@ -1364,6 +1483,10 @@ internal class HomeEditBar private constructor(
         private val rect = RectF()
         private val path = Path()
 
+        /** KIND_DEFAULT: house filled = this page is the default. */
+        var on = false
+            set(v) { if (field != v) { field = v; invalidateSelf() } }
+
         override fun getIntrinsicWidth() = size
         override fun getIntrinsicHeight() = size
 
@@ -1399,6 +1522,27 @@ internal class HomeEditBar private constructor(
                     rect.set(13.9f, 4.3f, 19.7f, 10.1f)
                     canvas.drawRoundRect(rect, 1.8f, 1.8f, stroke)
                     canvas.restore()
+                }
+                KIND_ADD_PAGE, KIND_REMOVE_PAGE -> {
+                    rect.set(3.6f, 3.4f, 15.4f, 20.6f)
+                    canvas.drawRoundRect(rect, 2.6f, 2.6f, stroke)
+                    canvas.drawLine(16.8f, 8f, 21.4f, 8f, stroke)
+                    if (kind == KIND_ADD_PAGE) canvas.drawLine(19.1f, 5.7f, 19.1f, 10.3f, stroke)
+                }
+                KIND_DEFAULT -> {
+                    path.reset()
+                    path.moveTo(4f, 11.4f)
+                    path.lineTo(12f, 4.2f)
+                    path.lineTo(20f, 11.4f)
+                    path.lineTo(18f, 11.4f)
+                    path.lineTo(18f, 19.6f)
+                    path.lineTo(6f, 19.6f)
+                    path.lineTo(6f, 11.4f)
+                    path.close()
+                    stroke.pathEffect = CornerPathEffect(1.6f)
+                    canvas.drawPath(path, if (on) fill else stroke)
+                    stroke.pathEffect = null
+                    if (!on) canvas.drawRoundRect(RectF(10.2f, 14f, 13.8f, 19.6f), 1f, 1f, stroke)
                 }
                 else -> {
                     path.reset()
@@ -1442,6 +1586,12 @@ internal class HomeEditBar private constructor(
         private const val KIND_WALLPAPER = 0
         private const val KIND_WIDGETS = 1
         private const val KIND_SETTINGS = 2
+        private const val KIND_ADD_PAGE = 3
+        private const val KIND_REMOVE_PAGE = 4
+        private const val KIND_DEFAULT = 5
+
+        private const val PAGE_PREFS = "thunder_glass_home"
+        private const val KEY_DEFAULT_SCREEN = "default_screen_id"
 
         // entrance
         private const val HOT_OUT_MS = 240f
@@ -1513,6 +1663,27 @@ internal class HomeEditBar private constructor(
                 current = null
             }
             return ok
+        }
+
+        /** Screen id chosen with "Default page", -1 = none (the launcher's own first page stays the default). */
+        fun defaultScreenId(activity: Activity): Int =
+            activity.getSharedPreferences(PAGE_PREFS, Context.MODE_PRIVATE).getInt(KEY_DEFAULT_SCREEN, -1)
+
+        /**
+         * Home pressed while already on the home screen: the launcher scrolls to its first page, a moment later this scrolls
+         * on to the chosen default page (same "already on home" test as the launcher's own onNewIntent).
+         */
+        fun moveToDefaultPage(activity: Activity, intent: Intent?) {
+            if (intent == null || Intent.ACTION_MAIN != intent.action) return
+            val broughtToFront = (intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT) == Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT
+            if (!activity.hasWindowFocus() || broughtToFront) return
+            val id = defaultScreenId(activity)
+            if (id < 0) return
+            val ws = activity.call("getWorkspace") as? View ?: return
+            ws.postDelayed({
+                val idx = (ws.call("getPageIndexForScreenId", id) as? Int) ?: -1
+                if (idx >= 0 && (ws.call("getCurrentPage") as? Int) != idx) ws.call("snapToPage", idx)
+            }, 60L)
         }
 
         fun dismissCurrent(animated: Boolean) {

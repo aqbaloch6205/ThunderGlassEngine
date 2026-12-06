@@ -47,7 +47,7 @@ Example: `settings put system thunder_glass_tile_tint 40`. Default for `enabled`
 | `PreviewBackground.drawBackground` (start; closed folder icon) | `if (drawFolderIcon(view, canvas, style, previewSize, scale, offX, offY, scaledRadius, clipPathOrNull)) skip stock fill` |
 | `Folder.dispatchDraw` (open folder panel) | `if (drawFolderPanel(this, canvas)) skip BlurBackgroundHelper + mBackground` |
 | `Launcher.showDefaultOptions` (long-press on empty home screen), at the start | `if (showHomeEditBar(launcher, launcher.getHotseat())) return` else stock popup (catch-all in smali = stock popup if the engine is missing) |
-| `Launcher.onNewIntent` (Home pressed), at the start | `dismissHomeEditBar()` |
+| `Launcher.onNewIntent` (Home pressed), at the start | `onHomeIntent(launcher, intent)` (closes the edit bar, goes to the "Default page"; old `dismissHomeEditBar()` still works) |
 | long-press popup of a folder (`FolderSystemShortcuts`) | `PopupData` "Customize folder" -> `FolderStylePickerSheet.Companion.show` -> `showFolderEditor` |
 | `FolderIcon.getFolderStyle` (style 0 -> default) | `defaultFolderStyle()`; setting `folder_square` (0/1, default 1) |
 | app open/close remote animation start (`RemoteAnimationRunner.onAnimationStart`, apps array) (after) | `onAppAnimationTargets(apps)` (animating apps, open and close, are kept out of the glass backdrop) |
@@ -99,3 +99,7 @@ then the apps are re-added with LauncherModel.addAndBindAddedWorkspaceItems (sto
 - `thunder_glass_home_edit_page_highlight`: 1 (default) pages show the rounded drag highlight for the whole edit mode, not only while dragging
 - `thunder_glass_home_edit_dock_on_drag`: 0 (default) dock stays away and the buttons stay while dragging, 1 = old look (dock back, buttons away)
 Log tag `ThunderGlass`: "home edit bar: page highlight via ..." tells which launcher hook was found.
+
+Edit bar buttons: Add page, Remove page (items on it are removed from Home, apps stay in the drawer), Default page (Home goes
+to it; saved in the launcher's own prefs, needs the `onHomeIntent` hook), Wallpaper, Widgets, Home settings. The uninstall
+screen no longer closes edit mode.

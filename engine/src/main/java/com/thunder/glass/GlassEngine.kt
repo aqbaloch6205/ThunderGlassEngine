@@ -872,6 +872,13 @@ object GlassEngine {
     @JvmStatic
     fun dismissHomeEditBar() = Guard.run(TAG, Unit) { HomeEditBar.dismissCurrent(true) }
 
+    /** Launcher.onNewIntent (start): closes the edit bar and, when Home was pressed on the home screen, goes to the default page. */
+    @JvmStatic
+    fun onHomeIntent(activity: Activity, intent: android.content.Intent?) = Guard.run(TAG, Unit) {
+        HomeEditBar.dismissCurrent(true)
+        HomeEditBar.moveToDefaultPage(activity, intent)
+    }
+
     @JvmStatic
     fun isHomeEditBarShown(): Boolean = Guard.run(TAG, false) { HomeEditBar.isShown() }
 
