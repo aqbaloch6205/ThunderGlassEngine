@@ -1287,7 +1287,8 @@ internal class HomeEditBar private constructor(
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             isFillViewport = true
-            clipChildren = false
+            // the strip scrolls sideways: whatever is scrolled out must be CUT at the sheet's edge, not drawn outside it
+            clipChildren = true
             clipToPadding = false
             alpha = 0f
             // floating rounded glass sheet behind the cards (live glass is attached below)
@@ -1534,7 +1535,8 @@ internal class HomeEditBar private constructor(
             setOnTouchListener { v, ev -> springTouch(v, ev) }
         }
         bar.addView(home, LinearLayout.LayoutParams(btn, btn))
-        bar.addView(close, LinearLayout.LayoutParams(btn, btn).apply { marginStart = dpi(2f) })
+        // the Home (default) page can't be deleted: it gets no X at all
+        if (!isDefault) bar.addView(close, LinearLayout.LayoutParams(btn, btn).apply { marginStart = dpi(2f) })
         top.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.CENTER_HORIZONTAL
             bottomMargin = dpi(9f)
@@ -1796,6 +1798,10 @@ internal class HomeEditBar private constructor(
             return
         }
         if (index !in pages.indices) return
+        if (index == defaultIndex(pages.size)) {
+            toast("Home page can't be removed")
+            return
+        }
         val items = pageItems(pages[index])
         val id = screenIdOf(index)
         if (items.isEmpty()) {
@@ -3026,6 +3032,20 @@ internal class HomeEditBar private constructor(
             if (idx != now) ws.call("setCurrentPage", idx)
         }
 
+        /**
+         * Scroll to page [idx] from ANY page (also over several pages, e.g. 1 -> 3). The launcher's snapToPage answers false
+         * when it refuses (a scroll still running, page not laid out yet): then jump there without animation instead of
+         * staying where we are.
+         */
+        fun goToPageSure(ws: View, idx: Int) {
+            if (idx < 0) return
+            val ok = ws.call("snapToPage", idx) as? Boolean
+            if (ok == false) {
+                GlassLog.i("default page: snapToPage($idx) refused, jumping")
+                ws.call("setCurrentPage", idx)
+            }
+        }
+
         /** Screen id chosen with "Default page", -1 = none (the launcher's own first page stays the default). */
         fun defaultScreenId(activity: Activity): Int =
             activity.getSharedPreferences(PAGE_PREFS, Context.MODE_PRIVATE).getInt(KEY_DEFAULT_SCREEN, -1)
@@ -3052,12 +3072,23 @@ internal class HomeEditBar private constructor(
                     if (idx >= 0) {
                         val next = (ws.call("getNextPage") as? Int) ?: (ws.call("getCurrentPage") as? Int) ?: -1
                         GlassLog.i("default page: target index=$idx, scrolling to=$next")
-                        if (next != idx) ws.call("snapToPage", idx)
+                        if (next != idx) goToPageSure(ws, idx)
                     }
                 }
             }
             ws.postDelayed(snap, 60L)
             ws.postDelayed(snap, 380L)
+            // last check: after the launcher's own animations are over we MUST be on the default page (from any page)
+            ws.postDelayed({
+                Guard.run(TAG, Unit) {
+                    val idx = (ws.call("getPageIndexForScreenId", id) as? Int) ?: -1
+                    val cur = (ws.call("getCurrentPage") as? Int) ?: -1
+                    if (idx >= 0 && cur != idx && ws.call("workspaceInModalState") != true) {
+                        GlassLog.i("default page: still on $cur after Home, forcing $idx")
+                        ws.call("setCurrentPage", idx)
+                    }
+                }
+            }, 900L)
         }
 
         /** Page index of the chosen default page (0 when none is chosen or it no longer exists). */
