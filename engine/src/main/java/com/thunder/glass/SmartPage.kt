@@ -208,7 +208,7 @@ internal object SmartPage {
         private fun eligible(e: MotionEvent): Boolean {
             if (current != null) return false
             if (activity.resources.configuration.layoutDirection != View.LAYOUT_DIRECTION_LTR) return false
-            if (HomeEditBar.isShown() || TransitionPicker.isShowing()) return false
+            if (HomeEditBar.isShown() || TransitionPicker.isShowing() || AppAnimPicker.isShowing()) return false
             val ws = activity.call("getWorkspace") as? ViewGroup ?: return false
             if (ws.childCount == 0 || ws.scrollX > 1 || ws.visibility != View.VISIBLE) return false
             if ((ws.call("getCurrentPage") as? Int) != 0) return false

@@ -63,6 +63,9 @@ object AppAnimationExclusion {
         }
     }
 
+    /** True while an app is opening / closing (its leash is excluded). [BackdropCapture] slows down then. */
+    fun isAnimating(): Boolean = layers.isNotEmpty()
+
     /** Animation finished (or cancelled): stop excluding. */
     fun clear() {
         val limit = SystemClock.uptimeMillis() - KEEP_FRESH_MS

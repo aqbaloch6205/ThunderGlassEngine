@@ -28,6 +28,9 @@ object BackdropCapture {
     /** Poll interval while no glass is on screen (instead of waking up every frame to find nothing to capture). */
     private const val IDLE_POLL_MS = 100L
 
+    /** Capture interval while an app animation runs. */
+    private const val LAUNCH_INTERVAL_MS = 33L
+
     private val clients: MutableSet<BackdropClient> = Collections.newSetFromMap(WeakHashMap())
     private val mainHandler = Handler(Looper.getMainLooper())
     private val inFlight = AtomicBoolean(false)
@@ -105,7 +108,10 @@ object BackdropCapture {
             inFlight.set(false)
         }
         if (!inFlight.get() && !captureFor(snapshot)) return IDLE_POLL_MS
-        return (frameIntervalMs - (SystemClock.uptimeMillis() - startedAt)).coerceAtLeast(1L)
+        // While an app opens / closes the launcher has the most to do (start the app, draw the zoom): the glass behind the
+        // animation is refreshed at most every LAUNCH_INTERVAL_MS (~30 fps) so the capture does not compete with it.
+        val interval = if (AppAnimationExclusion.isAnimating()) maxOf(frameIntervalMs, LAUNCH_INTERVAL_MS) else frameIntervalMs
+        return (interval - (SystemClock.uptimeMillis() - startedAt)).coerceAtLeast(1L)
     }
 
 

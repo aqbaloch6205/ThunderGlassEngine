@@ -93,7 +93,7 @@ internal class HomeEditBar private constructor(
     private val handler = Handler(Looper.getMainLooper())
 
     private var root: FrameLayout? = null
-    private var row: LinearLayout? = null
+    private var row: View? = null // the button strip as laid out on screen (a scroll view when there are more than 5 buttons)
     private val cells = ArrayList<View>()
     private val icons = ArrayList<View>()
 
@@ -193,7 +193,8 @@ internal class HomeEditBar private constructor(
         val screenW = decor.width
         val navBottom = decor.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())?.bottom ?: 0
         val list = items()
-        val cellW = minOf(dpi(108f), (screenW - dpi(24f)) / list.size)
+        val visibleCount = minOf(list.size, VISIBLE_BUTTONS)
+        val cellW = minOf(dpi(108f), (screenW - dpi(24f)) / visibleCount)
         val circle = minOf(dpi(62f), (cellW * 0.78f).toInt())
         screenWpx = screenW
         barBottom = navBottom + dpi(10f)
@@ -215,15 +216,39 @@ internal class HomeEditBar private constructor(
             rowView.addView(cell, LinearLayout.LayoutParams(cellW, ViewGroup.LayoutParams.WRAP_CONTENT))
             cells += cell
         }
-        rootView.addView(
-            rowView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            ).apply { bottomMargin = barBottom }
-        )
+        val host: View
+        var hostBottom = barBottom
+        if (list.size > visibleCount) {
+            // more buttons than fit: the strip scrolls sideways. The padding keeps the rising / scaling cells from being
+            // clipped (the margin below takes it out again, so the bar stays where it was)
+            val padV = dpi(START_RISE)
+            host = android.widget.HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                isFillViewport = false
+                clipChildren = true
+                clipToPadding = false
+                setPadding(0, padV, 0, padV)
+                addView(rowView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            hostBottom = barBottom - padV
+            rootView.addView(
+                host,
+                FrameLayout.LayoutParams(cellW * visibleCount, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                    .apply { bottomMargin = hostBottom }
+            )
+        } else {
+            host = rowView
+            rootView.addView(
+                rowView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                ).apply { bottomMargin = hostBottom }
+            )
+        }
         root = rootView
-        row = rowView
+        row = host
 
         // dock: remember what to restore, and how far it has to travel
         hotseat?.let {
@@ -387,6 +412,7 @@ internal class HomeEditBar private constructor(
     private fun items(): List<Item> = listOf(
         Item(KIND_PAGES, "Pages"),
         Item(KIND_TRANSITION, "Transition"),
+        Item(KIND_APPANIM, "App animation"),
         Item(KIND_WALLPAPER, launcherString("styles_wallpaper_button_text", "Wallpaper & style")),
         Item(KIND_WIDGETS, launcherString("widget_button_text", "Widgets")),
         Item(KIND_SETTINGS, launcherString("settings_button_text", "Home settings"))
@@ -869,6 +895,7 @@ internal class HomeEditBar private constructor(
         removePageHighlight()
         EditConfirmDialog.dismissCurrent(false)
         TransitionPicker.dismissCurrent(false)
+        AppAnimPicker.dismissCurrent(false)
         WorkspaceFx.paused = false
         IconWiggle.stop()
         badges.forEach { (v, d) -> try { v.overlay.remove(d) } catch (_: Throwable) { } }
@@ -901,6 +928,10 @@ internal class HomeEditBar private constructor(
             KIND_PAGES -> { showPages(); return }
             KIND_TRANSITION -> {
                 if (!TransitionPicker.show(activity)) Toast.makeText(activity, "Not available", Toast.LENGTH_SHORT).show()
+                return
+            }
+            KIND_APPANIM -> {
+                if (!AppAnimPicker.show(activity)) Toast.makeText(activity, "Not available", Toast.LENGTH_SHORT).show()
                 return
             }
         }
@@ -1100,7 +1131,7 @@ internal class HomeEditBar private constructor(
     private inner class Watcher(private val base: Window.Callback) : Window.Callback by base {
 
         override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
-            if (event != null && !EditConfirmDialog.isShowing() && !TransitionPicker.isShowing()) {
+            if (event != null && !EditConfirmDialog.isShowing() && !TransitionPicker.isShowing() && !AppAnimPicker.isShowing()) {
                 if (Guard.run(TAG, false) { handleBadgeTouch(event) }) return true
                 Guard.run(TAG, Unit) { track(event) }
             }
@@ -1111,6 +1142,7 @@ internal class HomeEditBar private constructor(
             if (event != null && !closing && event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) {
                     if (TransitionPicker.isShowing()) TransitionPicker.dismissCurrent(true)
+                    else if (AppAnimPicker.isShowing()) AppAnimPicker.dismissCurrent(true)
                     else if (EditConfirmDialog.isShowing()) EditConfirmDialog.dismissCurrent(true) else onBack()
                 }
                 return true
@@ -3059,6 +3091,20 @@ internal class HomeEditBar private constructor(
                     rect.set(3.6f, 7.4f, 15.6f, 20.6f)
                     canvas.drawRoundRect(rect, 2.6f, 2.6f, stroke)
                 }
+                KIND_APPANIM -> {
+                    // a window growing out of a small icon
+                    rect.set(3.2f, 3.2f, 20.8f, 20.8f)
+                    canvas.drawRoundRect(rect, 4.2f, 4.2f, stroke)
+                    rect.set(6.2f, 14.2f, 10.6f, 18.6f)
+                    canvas.drawRoundRect(rect, 1.4f, 1.4f, fill)
+                    path.reset()
+                    path.moveTo(11.8f, 12.4f)
+                    path.lineTo(16.6f, 7.6f)
+                    path.moveTo(12.6f, 7.6f)
+                    path.lineTo(16.6f, 7.6f)
+                    path.lineTo(16.6f, 11.6f)
+                    canvas.drawPath(path, stroke)
+                }
                 KIND_TRANSITION -> {
                     // a page in the middle, the next pages turning away on both sides
                     rect.set(7.6f, 4.4f, 16.4f, 19.6f)
@@ -3144,6 +3190,8 @@ internal class HomeEditBar private constructor(
         private const val KIND_DEFAULT = 5
         private const val KIND_PLUS = 6
         private const val KIND_TRANSITION = 7
+        private const val KIND_APPANIM = 8
+        private const val VISIBLE_BUTTONS = 5 // buttons visible at once in the bar; more scroll sideways
 
         private val BLUE = Color.rgb(66, 133, 244)
         private val BLUE_TEXT = Color.rgb(138, 180, 255)

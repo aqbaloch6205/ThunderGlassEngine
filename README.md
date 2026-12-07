@@ -134,3 +134,11 @@ the launcher window callback is wrapped once (`GlassEngine.onWorkspaceBound` -> 
 
 ClipIconView.draw (smali hook) calls `GlassEngine.bubbleOverlay`: a soft glass sheen over the icon while it grows into the app window.
 Strong on the small icon, gone when it fills the screen. Off switch: `settings put system thunder_glass_bubble 0`. Strength: `MAX_ALPHA` in BubbleOverlay.kt.
+
+## App animation presets + smoother launch
+
+- Edit bar -> **App animation**: 9 presets (iOS, Snappy, Gentle, Silk, Pop, Cinematic, Glide, Float, Stock). The choice works at once
+  (the launcher gets one delegating interpolator, see LaunchSpring / AppAnimStyle) and the close spring (home gesture and back) follows it.
+- Curves are eased in over their first 5 %: a late first frame no longer shows as a jump.
+- BackdropCapture runs at most ~30 fps while an app opens / closes (`LAUNCH_INTERVAL_MS`), so it does not compete with the zoom.
+- Edit bar shows 5 buttons at once, more scroll sideways (`VISIBLE_BUTTONS`).
