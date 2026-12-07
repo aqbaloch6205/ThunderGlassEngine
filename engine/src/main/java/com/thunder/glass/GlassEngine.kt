@@ -888,6 +888,10 @@ object GlassEngine {
     fun appOpenInterpolator(context: Context, stock: android.view.animation.Interpolator): android.view.animation.Interpolator =
         Guard.run(TAG, stock) { LaunchSpring.main(context, stock) }
 
+    /** QuickstepTransitionManager.getClosingWindowAnimators (smali): the spring config of the close animation (see [LaunchSpring.tuneClose]). */
+    @JvmStatic
+    fun tuneCloseSpring(config: Any?) = Guard.run(TAG, Unit) { LaunchSpring.tuneClose(config) }
+
     /** QuickstepTransitionManager.<init> (smali): the loaded `app_open_x` interpolator goes through here. */
     @JvmStatic
     fun appOpenXInterpolator(context: Context, stock: android.view.animation.Interpolator): android.view.animation.Interpolator =

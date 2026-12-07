@@ -127,5 +127,5 @@ the launcher window callback is wrapped once (`GlassEngine.onWorkspaceBound` -> 
 `GlassEngine.onIconClick`; `onHomeIntent` closes it. Setting `thunder_glass_smart_page` (default 1, 0 = off).
 
 ## App open feel (spring)
-`LaunchSpring.kt`: critically damped spring instead of the stock beziers for the icon -> window zoom. Smali: two calls in
+`LaunchSpring.kt`: critically damped spring instead of the stock beziers for the icon -> window zoom (open) and the same spring feel for the close (`tuneClose`). Smali: three calls in
 `QuickstepTransitionManager.<init>` (`appOpenInterpolator`, `appOpenXInterpolator`). Setting `thunder_glass_launch_spring` (default 1, 0 = stock).
