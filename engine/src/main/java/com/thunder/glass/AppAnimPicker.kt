@@ -103,7 +103,7 @@ internal class AppAnimPicker private constructor(private val activity: Activity)
             clipChildren = false
             setPadding(dpi(18f), 0, dpi(18f), 0)
         }
-        for (i in 0 until AppAnimStyle.COUNT) {
+        for (i in AppAnimStyle.ORDER) {
             val tile = buildTile(i, primary)
             tiles += tile
             row.addView(
@@ -295,8 +295,8 @@ internal class AppAnimPicker private constructor(private val activity: Activity)
         }
 
         private fun curve(x: Boolean, t: Float): Float {
-            val c = if (x) AppAnimStyle.curveX(style) else AppAnimStyle.curveY(style)
-            return (c ?: stock).getInterpolation(t.coerceIn(0f, 1f))
+            val v = AppAnimStyle.value(style, x, t)
+            return if (v < 0f) stock.getInterpolation(t.coerceIn(0f, 1f)) else v
         }
 
         override fun onDraw(canvas: Canvas) {

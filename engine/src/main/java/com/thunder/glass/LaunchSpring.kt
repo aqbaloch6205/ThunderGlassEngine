@@ -10,7 +10,7 @@ import com.thunder.glass.internal.GlassLog
  *
  * The stock curves are cubic beziers. [AppAnimStyle] holds the presets (iOS spring, Snappy, Gentle, Silk, ...). The two
  * interpolators handed to the launcher are delegating ones: they look up the picked preset on every frame, so the choice in the
- * edit bar works at once. Every curve is eased in over its first 5 % ([soft]): the first frame of a launch is often late (the
+ * edit bar works at once. Every curve is eased in over its first 5 % ([AppAnimStyle.value]): the first frame of a launch is often late (the
  * launcher is busy starting the app) and a curve that starts at full speed turns that late frame into a visible jump.
  *
  * Hook (smali, QuickstepTransitionManager constructor): both loaded interpolators are passed through [GlassEngine.appOpenInterpolator]
@@ -78,20 +78,11 @@ internal object LaunchSpring {
         logged = true
     }
 
-    /** 0 at t = 0, 1 from t = 0.05 on, smooth in between. */
-    private fun soft(t: Float): Float {
-        if (t >= 0.05f) return 1f
-        if (t <= 0f) return 0f
-        val u = t / 0.05f
-        return u * u * (3f - 2f * u)
-    }
-
     private class Dyn(private val xAxis: Boolean, private val stock: Interpolator) : Interpolator {
         override fun getInterpolation(t: Float): Float {
             if (!on) return stock.getInterpolation(t)
-            val i = AppAnimStyle.current
-            val curve = (if (xAxis) AppAnimStyle.curveX(i) else AppAnimStyle.curveY(i)) ?: return stock.getInterpolation(t)
-            return curve.getInterpolation(t) * soft(t)
+            val v = AppAnimStyle.value(AppAnimStyle.current, xAxis, t)
+            return if (v < 0f) stock.getInterpolation(t) else v
         }
     }
 }

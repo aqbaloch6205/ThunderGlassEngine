@@ -194,7 +194,9 @@ internal class HomeEditBar private constructor(
         val navBottom = decor.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())?.bottom ?: 0
         val list = items()
         val visibleCount = minOf(list.size, VISIBLE_BUTTONS)
-        val cellW = minOf(dpi(108f), (screenW - dpi(24f)) / visibleCount)
+        // with more buttons than fit, 5 are shown whole and the 6th peeks in by half: it tells you the strip scrolls
+        val perView = if (list.size > visibleCount) visibleCount + 0.5f else visibleCount.toFloat()
+        val cellW = minOf(dpi(108f), ((screenW - dpi(16f)) / perView).toInt())
         val circle = minOf(dpi(62f), (cellW * 0.78f).toInt())
         screenWpx = screenW
         barBottom = navBottom + dpi(10f)
@@ -234,7 +236,7 @@ internal class HomeEditBar private constructor(
             hostBottom = barBottom - padV
             rootView.addView(
                 host,
-                FrameLayout.LayoutParams(cellW * visibleCount, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                FrameLayout.LayoutParams((cellW * perView).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
                     .apply { bottomMargin = hostBottom }
             )
         } else {
