@@ -236,6 +236,7 @@ internal class HomeEditBar private constructor(
 
         workspace = activity.call("getWorkspace") as? View
         workspace?.let { wsScaleX = it.scaleX; wsScaleY = it.scaleY; wsTy = it.translationY }
+        IconWiggle.start(workspace)
 
         if (hideRemove) {
             dropBar = activity.call("getDropTargetBar") as? View
@@ -869,6 +870,7 @@ internal class HomeEditBar private constructor(
         EditConfirmDialog.dismissCurrent(false)
         TransitionPicker.dismissCurrent(false)
         WorkspaceFx.paused = false
+        IconWiggle.stop()
         badges.forEach { (v, d) -> try { v.overlay.remove(d) } catch (_: Throwable) { } }
         badges.clear()
         badgeDown = null

@@ -876,11 +876,22 @@ object GlassEngine {
     @JvmStatic
     fun onHomeIntent(activity: Activity, intent: android.content.Intent?) = Guard.run(TAG, Unit) {
         HomeEditBar.dismissCurrent(true)
+        SmartPage.dismissCurrent(true)
         HomeEditBar.moveToDefaultPage(activity, intent)
     }
 
     @JvmStatic
     fun isHomeEditBarShown(): Boolean = Guard.run(TAG, false) { HomeEditBar.isShown() }
+
+    /** QuickstepTransitionManager.<init> (smali): the loaded `emphasized_interpolator` goes through here (app open feel, see [LaunchSpring]). */
+    @JvmStatic
+    fun appOpenInterpolator(context: Context, stock: android.view.animation.Interpolator): android.view.animation.Interpolator =
+        Guard.run(TAG, stock) { LaunchSpring.main(context, stock) }
+
+    /** QuickstepTransitionManager.<init> (smali): the loaded `app_open_x` interpolator goes through here. */
+    @JvmStatic
+    fun appOpenXInterpolator(context: Context, stock: android.view.animation.Interpolator): android.view.animation.Interpolator =
+        Guard.run(TAG, stock) { LaunchSpring.x(context, stock) }
 
     /** Workspace.onScrollChanged (end, smali): page transition style (see [WorkspaceFx]). */
     @JvmStatic
@@ -898,6 +909,7 @@ object GlassEngine {
     fun onWorkspaceBound(workspace: android.view.View) = Guard.run(TAG, Unit) {
         HomeEditBar.openOnDefaultPage(workspace)
         HomeEditBar.installReturnToDefault(workspace)
+        SmartPage.install(workspace)
     }
 
     /** Workspace.canRemoveEmptyScreen (smali): false = keep this empty page (only the page being removed is stripped). */
@@ -979,7 +991,10 @@ object GlassEngine {
 
     /** BubbleTextView.performClick (first line): opening the app clears its sticky badge. */
     @JvmStatic
-    fun onIconClick(view: View) = Guard.run(TAG, Unit) { com.thunder.glass.badge.NotifTracker.onIconClick(view) }
+    fun onIconClick(view: View) = Guard.run(TAG, Unit) {
+        com.thunder.glass.badge.NotifTracker.onIconClick(view)
+        SmartPage.onIconClick(view)
+    }
 
     /**
      * NotificationKeyData.fromNotification: how many items one notification counts for.

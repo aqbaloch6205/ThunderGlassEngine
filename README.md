@@ -116,3 +116,16 @@ Stored in the launcher's own prefs (`thunder_glass_transition`, key `style`): 0 
 - `BackdropCapture` polls every 100 ms (not every frame) while no glass view is on screen.
 - `JankMonitor` (debug): `adb shell setprop debug.thunder.jank 1`, reopen the launcher, swipe; then `adb logcat -s ThunderGlass | grep jank`.
   Prints janky frames / total, worst frame and the layout / draw / sync / gpu split every 120 frames.
+
+## Edit mode icon wiggle
+`IconWiggle.kt`: while the edit bar is open the icons (BubbleTextView / FolderIcon, not widgets) of the current page and its neighbours wiggle
+(rotation only, ~1.7 degrees, alternating direction). Started / stopped from `HomeEditBar` (show / close). Tune: `AMPLITUDE`, `PERIOD_MS`.
+
+## Smart page (swipe right on the first home page)
+`SmartPage.kt`: a glass panel with clock/date, the apps last opened from the home screen, battery, storage and memory. No smali:
+the launcher window callback is wrapped once (`GlassEngine.onWorkspaceBound` -> `SmartPage.install`); recent apps come from
+`GlassEngine.onIconClick`; `onHomeIntent` closes it. Setting `thunder_glass_smart_page` (default 1, 0 = off).
+
+## App open feel (spring)
+`LaunchSpring.kt`: critically damped spring instead of the stock beziers for the icon -> window zoom. Smali: two calls in
+`QuickstepTransitionManager.<init>` (`appOpenInterpolator`, `appOpenXInterpolator`). Setting `thunder_glass_launch_spring` (default 1, 0 = stock).
