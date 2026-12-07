@@ -892,6 +892,11 @@ object GlassEngine {
     @JvmStatic
     fun tuneCloseSpring(config: Any?) = Guard.run(TAG, Unit) { LaunchSpring.tuneClose(config) }
 
+    /** ClipIconView.draw (smali): glass sheen over the icon while it grows into the app window (see [BubbleOverlay]). */
+    @JvmStatic
+    fun bubbleOverlay(canvas: android.graphics.Canvas, view: android.view.View) =
+        Guard.run(TAG, Unit) { BubbleOverlay.draw(canvas, view) }
+
     /** QuickstepTransitionManager.<init> (smali): the loaded `app_open_x` interpolator goes through here. */
     @JvmStatic
     fun appOpenXInterpolator(context: Context, stock: android.view.animation.Interpolator): android.view.animation.Interpolator =

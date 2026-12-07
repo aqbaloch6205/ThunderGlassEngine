@@ -129,3 +129,8 @@ the launcher window callback is wrapped once (`GlassEngine.onWorkspaceBound` -> 
 ## App open feel (spring)
 `LaunchSpring.kt`: critically damped spring instead of the stock beziers for the icon -> window zoom (open) and the same spring feel for the close (`tuneClose`). Smali: three calls in
 `QuickstepTransitionManager.<init>` (`appOpenInterpolator`, `appOpenXInterpolator`). Setting `thunder_glass_launch_spring` (default 1, 0 = stock).
+
+## Glass bubble on app open (BubbleOverlay)
+
+ClipIconView.draw (smali hook) calls `GlassEngine.bubbleOverlay`: a soft glass sheen over the icon while it grows into the app window.
+Strong on the small icon, gone when it fills the screen. Off switch: `settings put system thunder_glass_bubble 0`. Strength: `MAX_ALPHA` in BubbleOverlay.kt.
