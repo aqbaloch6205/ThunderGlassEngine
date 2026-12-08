@@ -150,3 +150,11 @@ Alarm / Timer / Calendar / Downloads / Settings), Today (+ year progress), Recen
 (saved per day in prefs `thunder_glass_smart`), Battery, Storage and Memory rings, and a search pill. Cards rise in one by one while the panel
 slides open, bars / rings fill and numbers count up, cards sink under the finger, the list stretches at its ends, and a fade keeps scrolled
 cards out of the status bar and the search pill. Water goal / cup size: `WATER_GOAL`, `WATER_CUP_ML`.
+
+## Smart page: frosted cards, app search, back
+
+- Cards are frosted (translucent fill + hairline, no live backdrop): 7 glass cards made the page lag. `frost()` in SmartContent.
+- Search pill: type to filter the installed apps (best match first, max `MAX_APP_RESULTS`), the last row is "Search Google for ..."; the keyboard's
+  search key opens the best app, or the web if there is none. The pill and results follow the keyboard (WindowInsetsAnimation).
+- Back: works while the page is still sliding in; an open search closes first, then the page; 3-button / key back goes through
+  `Gesture.dispatchKeyEvent`; with predictive back (Android 14+) the page follows the back swipe and springs back if cancelled.

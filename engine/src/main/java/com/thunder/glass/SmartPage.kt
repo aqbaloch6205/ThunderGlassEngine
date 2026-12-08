@@ -127,6 +127,19 @@ internal object SmartPage {
     }
 
     private class Gesture(private val activity: Activity, private val base: Window.Callback) : Window.Callback by base {
+
+        /** Back as a key (3-button navigation, or a gesture the system sends as a key): the page handles it first. */
+        override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                val p = current
+                if (p != null && p.wantsBack()) {
+                    if (event.action == android.view.KeyEvent.ACTION_UP) p.onBack()
+                    return true
+                }
+            }
+            return base.dispatchKeyEvent(event)
+        }
+
         private val slop = ViewConfiguration.get(activity).scaledTouchSlop
         private var candidate = false
         private var owning = false
@@ -330,21 +343,67 @@ internal object SmartPage {
 
         private fun onOpened() {
             opened = true
+        }
+
+        fun wantsBack() = !closing
+
+        /** Back: an open search closes first, then the page. */
+        fun onBack() {
+            if (closing) return
+            if (!content.handleBack()) close(true)
+        }
+
+        private var backBase = 1f
+
+        /**
+         * Registered as soon as the panel exists (so Back works while it is still sliding in) and, with predictive back
+         * (Android 14+), the page follows the back swipe: it slides out with the finger, and springs back if you let go.
+         */
+        private fun registerBack() {
             try {
-                val cb = OnBackInvokedCallback { close(true) }
+                val cb = object : android.window.OnBackAnimationCallback {
+                    override fun onBackStarted(backEvent: android.window.BackEvent) {
+                        if (closing || content.isSearching()) return
+                        anim?.cancel()
+                        backBase = progress
+                    }
+
+                    override fun onBackProgressed(backEvent: android.window.BackEvent) {
+                        if (closing || content.isSearching()) return
+                        setProgress(backBase * (1f - backEvent.progress * 0.45f))
+                    }
+
+                    override fun onBackInvoked() {
+                        onBack()
+                    }
+
+                    override fun onBackCancelled() {
+                        if (!closing && !content.isSearching()) settle(true)
+                    }
+                }
                 activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
                 backCallback = cb
             } catch (_: Throwable) {
+                try {
+                    val cb = OnBackInvokedCallback { onBack() }
+                    activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
+                    backCallback = cb
+                } catch (_: Throwable) {
+                }
             }
+        }
+
+        private fun unregisterBack() {
+            backCallback?.let {
+                try { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) } catch (_: Throwable) { }
+            }
+            backCallback = null
         }
 
         fun close(animated: Boolean) {
             if (closing) return
             closing = true
-            backCallback?.let {
-                try { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) } catch (_: Throwable) { }
-            }
-            backCallback = null
+            unregisterBack()
             if (!animated) {
                 anim?.cancel()
                 remove()
@@ -357,6 +416,7 @@ internal object SmartPage {
             anim?.cancel()
             anim = null
             ws?.translationX = 0f
+            unregisterBack()
             content.release()
             (parent as? ViewGroup)?.removeView(this)
             if (current === this) current = null
@@ -416,6 +476,7 @@ internal object SmartPage {
                 p.setProgress(0f)
                 current = p
                 p.content.playIn() // the cards rise in while the panel is still sliding open
+                p.registerBack()
                 GlassLog.d("smart page opened by swipe")
                 return p
             }
