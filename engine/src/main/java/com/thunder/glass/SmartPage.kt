@@ -6,28 +6,27 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.graphics.Matrix
 import android.os.Binder
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
+import android.os.SystemClock
 import android.view.MotionEvent
-import android.view.VelocityTracker
 import android.view.View
-import android.view.ViewConfiguration
-import android.view.ViewGroup
-import android.view.Window
 import com.thunder.glass.internal.Guard
 import com.thunder.glass.internal.GlassLog
 import com.thunder.glass.internal.call
 import java.util.WeakHashMap
-import kotlin.math.abs
+import java.lang.reflect.Proxy
 
 /**
  * "Smart page" = the -1 page, now a separate system app (com.thunder.smartpage, repo ThunderSmartPage).
- * This file is only the launcher side: it sees the swipe on the first home page and forwards it over a tiny Binder protocol;
- * the page itself (opaque full-screen window, all views, search, tiles) lives and draws in the other process.
+ * This file is only the launcher side: it plugs into the launcher's own -1 overlay hook (Workspace.setLauncherOverlay, the one the
+ * Google feed uses) and forwards the overscroll over a tiny Binder protocol;
+ * the page itself (full-screen frosted window, all views, search, tiles) lives and draws in the other process.
  * If the app is not installed the swipe does nothing (stock behaviour). Setting `thunder_glass_smart_page` (default 1, 0 = off).
  */
 internal object SmartPage {
@@ -43,10 +42,12 @@ internal object SmartPage {
     private const val END = 3
     private const val CLOSE = 4
     private const val RECORD = 5
+    private const val PREPARE = 7
     private const val CB_PROGRESS = 1
     private const val CB_OPENED = 2
     private const val CB_CLOSED = 3
-    private const val PARALLAX = 0.25f // how far the home screen slides right while the page opens (fraction of width)
+    private const val PROXY_CLS = "com.android.systemui.plugins.shared.LauncherOverlayManager\$LauncherOverlayTouchProxy"
+    private const val CALLBACKS_CLS = "com.android.systemui.plugins.shared.LauncherOverlayManager\$LauncherOverlayCallbacks"
     private const val PENDING_FILE = "thunder_glass_smart"
     private const val PENDING_KEY = "pending_recent"
 
@@ -57,6 +58,13 @@ internal object SmartPage {
     private var binding = false
     @Volatile private var showing = false
     private var host: Activity? = null
+    private var attached = false
+    private var overlayCallbacks: Any? = null
+    private var dragging = false
+    private var distance = 0f
+    private var lastDistance = 0f
+    private var lastTime = 0L
+    private var velocity = 0f // fraction of the width per millisecond
 
     fun isShowing(): Boolean = showing
 
@@ -96,6 +104,7 @@ internal object SmartPage {
             } catch (_: Throwable) {
             }
             flushPending()
+            main.post { Guard.run(TAG, Unit) { attach() }; send(PREPARE, true) }
             GlassLog.d("smart page: connected")
         }
 
@@ -126,7 +135,7 @@ internal object SmartPage {
         }
     }
 
-    /** the page tells us how far it is open (we move the home screen a little) and when it is gone */
+    /** the page tells us how far it is open (the home screen follows) and when it is gone */
     private val callback = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
             if (code < CB_PROGRESS || code > CB_CLOSED) return super.onTransact(code, data, reply, flags)
@@ -134,7 +143,8 @@ internal object SmartPage {
             when (code) {
                 CB_PROGRESS -> {
                     val p = data.readFloat()
-                    main.post { parallax(p) }
+                    // while the finger is down the launcher is the source of truth; an echo would be a frame old
+                    main.post { if (showing && !dragging) move(p) }
                 }
                 CB_OPENED -> {}
                 CB_CLOSED -> main.post { resetHome() }
@@ -143,16 +153,31 @@ internal object SmartPage {
         }
     }
 
-    private fun parallax(p: Float) {
+    /** Slides the home screen like a page. Drawing only (animation matrix): touch coordinates stay put, so the drag can't feed back. */
+    private fun move(p: Float) {
         val a = host ?: return
         val ws = a.call("getWorkspace") as? View ?: return
-        ws.translationX = p * ws.width * PARALLAX
+        val matrix = if (p <= 0f) null else Matrix().apply { setTranslate(p * a.window.decorView.width, 0f) }
+        ws.animationMatrix = matrix
+        (a.call("getHotseat") as? View)?.animationMatrix = matrix
+        (ws.call("getPageIndicator") as? View)?.animationMatrix = matrix
+        notifyLauncher(p)
+    }
+
+    /** Workspace.onOverlayScrollChanged: the launcher's own overlay state (no page flings while the page is open). */
+    private fun notifyLauncher(p: Float) {
+        val cb = overlayCallbacks ?: return
+        Guard.run(TAG, Unit) {
+            cb.javaClass.classLoader!!.loadClass(CALLBACKS_CLS)
+                .getMethod("onOverlayScrollChanged", Float::class.javaPrimitiveType!!)
+                .invoke(cb, p)
+        }
     }
 
     private fun resetHome() {
         showing = false
-        val a = host ?: return
-        (a.call("getWorkspace") as? View)?.translationX = 0f
+        dragging = false
+        move(0f)
     }
 
     // ------------------------------------------------------------------ install
@@ -163,19 +188,103 @@ internal object SmartPage {
         while (ctx is android.content.ContextWrapper && ctx !is Activity) ctx = ctx.baseContext
         val activity = ctx as? Activity ?: return
         if (installed.put(activity, true) != null) return
-        val window = activity.window ?: return
         host = activity
+        attached = false
         ensureBound(activity)
-        window.callback = Gesture(activity, window.callback)
+        if (remote != null) main.post { Guard.run(TAG, Unit) { attach() } }
         activity.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(a: Activity, s: Bundle?) {}
             override fun onActivityStarted(a: Activity) {}
-            override fun onActivityResumed(a: Activity) {}
-            override fun onActivityPaused(a: Activity) { if (a === activity && showing) { send(CLOSE, true) { it.writeInt(0) }; resetHome() } }
-            override fun onActivityStopped(a: Activity) { if (a === activity && showing) { send(CLOSE, true) { it.writeInt(0) }; resetHome() } }
+            override fun onActivityResumed(a: Activity) {
+                if (a !== activity) return
+                ensureBound(activity)
+                Guard.run(TAG, Unit) { attach() }
+                send(PREPARE, true)
+            }
+            override fun onActivityPaused(a: Activity) { if (a === activity) closeNow() }
+            override fun onActivityStopped(a: Activity) { if (a === activity) closeNow() }
             override fun onActivitySaveInstanceState(a: Activity, s: Bundle) {}
-            override fun onActivityDestroyed(a: Activity) { if (a === activity) { if (showing) send(CLOSE, true) { it.writeInt(0) }; resetHome(); host = null } }
+            override fun onActivityDestroyed(a: Activity) {
+                if (a !== activity) return
+                closeNow()
+                if (host === activity) { host = null; overlayCallbacks = null; attached = false }
+            }
         })
+    }
+
+    private fun closeNow() {
+        if (!showing) return
+        send(CLOSE, true) { it.writeInt(0) }
+        resetHome()
+    }
+
+    private fun enabled(a: Activity) =
+        a.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_LTR &&
+            android.provider.Settings.System.getInt(a.contentResolver, SETTING, 1) != 0
+
+    /** Gives the workspace our overlay proxy (or takes it back when the setting is off, so the stock edge effect returns). */
+    private fun attach() {
+        val a = host ?: return
+        val ws = a.call("getWorkspace") as? View ?: return
+        val want = remote != null && enabled(a)
+        if (want == attached) return
+        val loader = ws.javaClass.classLoader ?: return
+        val type = loader.loadClass(PROXY_CLS)
+        val proxy = if (!want) null else Proxy.newProxyInstance(loader, arrayOf(type)) { self, method, args ->
+            when (method.name) {
+                "onOverlayMotionEvent" -> {
+                    Guard.run(TAG, Unit) { onOverlayMotion((args!![0] as MotionEvent).action, args[1] as Float) }
+                    null
+                }
+                "setOverlayCallbacks" -> { overlayCallbacks = args?.get(0); null }
+                "hashCode" -> System.identityHashCode(self)
+                "equals" -> self === args?.get(0)
+                "toString" -> "ThunderSmartPageOverlay"
+                else -> null // onFlingVelocity: we measure the speed ourselves
+            }
+        }
+        ws.javaClass.getMethod("setLauncherOverlay", type).invoke(ws, proxy)
+        attached = want
+        GlassLog.d("smart page: overlay hook ${if (want) "attached" else "removed"}")
+    }
+
+    /** From OverlayEdgeEffect: [pulled] = how far the first page is over-scrolled, in page widths. */
+    private fun onOverlayMotion(action: Int, pulled: Float) {
+        val a = host ?: return
+        val now = SystemClock.uptimeMillis()
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                dragging = false
+                if (showing || !enabled(a)) return
+                if (HomeEditBar.isShown() || TransitionPicker.isShowing() || AppAnimPicker.isShowing()) return
+                if (send(BEGIN, false) { it.writeStrongBinder(callback) } != 1) return
+                showing = true
+                dragging = true
+                distance = 0f
+                lastDistance = 0f
+                lastTime = now
+                velocity = 0f
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!dragging) return
+                distance = pulled.coerceIn(0f, 1f)
+                val dt = now - lastTime
+                if (dt >= 8L) {
+                    velocity = (distance - lastDistance) / dt
+                    lastDistance = distance
+                    lastTime = now
+                }
+                move(distance)
+                send(SCROLL, true) { it.writeFloat(distance) }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!dragging) return
+                dragging = false
+                // a finger that rested before lifting is not a fling
+                val vx = if (now - lastTime > 100L) 0f else velocity * 1000f * a.window.decorView.width
+                send(END, true) { it.writeFloat(vx); it.writeInt(0) }
+            }
+        }
     }
 
     // ------------------------------------------------------------------ recent apps (opened from the home screen)
@@ -199,128 +308,5 @@ internal object SmartPage {
         if (list.isEmpty()) return
         list.reversed().forEach { pkg -> send(RECORD, true) { it.writeString(pkg) } }
         prefs.edit().remove(PENDING_KEY).apply()
-    }
-
-    // ------------------------------------------------------------------ the gesture
-
-    private val isFloating = object : ClassValue<Boolean>() {
-        override fun computeValue(type: Class<*>): Boolean {
-            var c: Class<*>? = type
-            while (c != null) {
-                if (c.name == "com.android.launcher3.AbstractFloatingView") return true
-                c = c.superclass
-            }
-            return false
-        }
-    }
-
-    private class Gesture(private val activity: Activity, private val base: Window.Callback) : Window.Callback by base {
-
-        private val slop = ViewConfiguration.get(activity).scaledTouchSlop
-        private var candidate = false
-        private var owning = false
-        private var startX = 0f
-        private var startY = 0f
-        private var vt: VelocityTracker? = null
-
-        override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
-            if (event == null) return base.dispatchTouchEvent(event)
-            return if (Guard.run(TAG, false) { handle(event) }) true else base.dispatchTouchEvent(event)
-        }
-
-        private fun handle(e: MotionEvent): Boolean {
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    owning = false
-                    candidate = eligible(e)
-                    vt?.recycle()
-                    vt = null
-                    if (candidate) {
-                        startX = e.rawX
-                        startY = e.rawY
-                        vt = VelocityTracker.obtain().also { it.addMovement(e) }
-                    }
-                    return false
-                }
-                MotionEvent.ACTION_POINTER_DOWN -> {
-                    if (!owning) candidate = false
-                    return owning
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (owning) {
-                        vt?.addMovement(e)
-                        val w = activity.window.decorView.width.toFloat().coerceAtLeast(1f)
-                        send(SCROLL, true) { it.writeFloat((e.rawX - startX) / w) }
-                        return true
-                    }
-                    if (!candidate) return false
-                    vt?.addMovement(e)
-                    val dx = e.rawX - startX
-                    val dy = e.rawY - startY
-                    if (abs(dy) > slop * 2 && abs(dy) > abs(dx)) {
-                        candidate = false
-                        return false
-                    }
-                    if (dx > slop * 2.5f && dx > 1.8f * abs(dy)) {
-                        // the home screen has not seen this swipe as a scroll yet: cancel it so it lets go, then the page follows
-                        val cancel = MotionEvent.obtain(e)
-                        cancel.action = MotionEvent.ACTION_CANCEL
-                        base.dispatchTouchEvent(cancel)
-                        cancel.recycle()
-                        host = activity
-                        val ok = send(BEGIN, false) { it.writeStrongBinder(callback) } == 1
-                        owning = ok
-                        showing = ok
-                        startX = e.rawX
-                        candidate = false
-                        return ok
-                    }
-                    return false
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val was = owning
-                    if (was) {
-                        vt?.addMovement(e)
-                        vt?.computeCurrentVelocity(1000)
-                        val vx = vt?.xVelocity ?: 0f
-                        val cancelled = e.actionMasked == MotionEvent.ACTION_CANCEL
-                        send(END, true) { it.writeFloat(vx); it.writeInt(if (cancelled) 1 else 0) }
-                    }
-                    owning = false
-                    candidate = false
-                    vt?.recycle()
-                    vt = null
-                    return was
-                }
-            }
-            return owning
-        }
-
-        /** Only on the first, resting home page, with nothing else open, swiping from inside the workspace. */
-        private fun eligible(e: MotionEvent): Boolean {
-            if (showing) return false
-            if (remote == null) {
-                ensureBound(activity)
-                return false
-            }
-            if (activity.resources.configuration.layoutDirection != View.LAYOUT_DIRECTION_LTR) return false
-            if (HomeEditBar.isShown() || TransitionPicker.isShowing() || AppAnimPicker.isShowing()) return false
-            val ws = activity.call("getWorkspace") as? ViewGroup ?: return false
-            if (ws.childCount == 0 || ws.scrollX > 1 || ws.visibility != View.VISIBLE) return false
-            if ((ws.call("getCurrentPage") as? Int) != 0) return false
-            if (ws.call("isFinishedSwitchingState") == false) return false
-            if (ws.scaleX != 1f || ws.alpha < 0.99f) return false
-            val r = android.graphics.Rect()
-            if (!ws.getGlobalVisibleRect(r) || !r.contains(e.rawX.toInt(), e.rawY.toInt())) return false
-            // a folder / popup / widget sheet is open: they own the touches
-            val drag = activity.call("getDragLayer") as? ViewGroup
-            if (drag != null) {
-                for (i in 0 until drag.childCount) {
-                    val v = drag.getChildAt(i)
-                    if (v.visibility == View.VISIBLE && SmartPage.isFloating.get(v.javaClass)) return false
-                }
-            }
-            return android.provider.Settings.System.getInt(activity.contentResolver, SETTING, 1) != 0
-        }
     }
 }
