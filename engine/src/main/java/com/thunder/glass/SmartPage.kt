@@ -61,6 +61,8 @@ internal object SmartPage {
     private const val KEY_RECENT = "recent"
     private const val MAX_RECENT = 8
     private const val SHOWN_RECENT = 5
+    private const val BLUR_DP = 18f
+    private const val BLUR_STEPS = 8
     private const val OPEN_MS = 330L
     private const val CLOSE_MS = 260L
     private const val PARALLAX = 0.25f // how far the home screen slides to the right while the panel opens (fraction of width)
@@ -280,7 +282,8 @@ internal object SmartPage {
             scrim.setBackgroundColor(Color.BLACK)
             scrim.alpha = 0f
             addView(scrim, FrameLayout.LayoutParams(-1, -1))
-            sheet.setBackgroundColor(if (night) Color.argb(244, 16, 18, 24) else Color.argb(244, 243, 244, 250))
+            // frosted page: a light tint over the home screen, which [applyBlur] blurs behind it
+            sheet.setBackgroundColor(if (night) Color.argb(120, 12, 14, 20) else Color.argb(128, 242, 245, 252))
             addView(sheet, FrameLayout.LayoutParams(-1, -1))
             sheet.addView(content.view, FrameLayout.LayoutParams(-1, -1))
             sheet.addView(
@@ -304,11 +307,33 @@ internal object SmartPage {
 
         // ---- motion
 
+        private val contentRoot = activity.findViewById<View>(android.R.id.content)
+        private var blurStep = -1
+
+        /**
+         * Blurs the home screen behind the page (one GPU blur of one view, not one per card). The radius follows the
+         * slide in a few steps, so the blur is only redone about 8 times per swipe. Android 12+.
+         */
+        private fun applyBlur(p: Float) {
+            if (android.os.Build.VERSION.SDK_INT < 31) return
+            val step = (p * BLUR_STEPS).toInt().coerceIn(0, BLUR_STEPS)
+            if (step == blurStep) return
+            blurStep = step
+            try {
+                val r = BLUR_DP * density * step / BLUR_STEPS
+                contentRoot?.setRenderEffect(
+                    if (step <= 0) null else android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP)
+                )
+            } catch (_: Throwable) {
+            }
+        }
+
         private fun setProgress(p: Float) {
             progress = p.coerceIn(0f, 1f)
             val w = width.toFloat().coerceAtLeast(1f)
             sheet.translationX = -(1f - progress) * w
-            scrim.alpha = progress * 0.25f
+            scrim.alpha = progress * 0.12f
+            applyBlur(progress)
             ws?.translationX = progress * w * PARALLAX
         }
 
@@ -416,6 +441,8 @@ internal object SmartPage {
             anim?.cancel()
             anim = null
             ws?.translationX = 0f
+            blurStep = -1
+            try { contentRoot?.setRenderEffect(null) } catch (_: Throwable) { }
             unregisterBack()
             content.release()
             (parent as? ViewGroup)?.removeView(this)

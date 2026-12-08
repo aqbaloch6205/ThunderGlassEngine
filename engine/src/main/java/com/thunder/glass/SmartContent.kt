@@ -15,6 +15,7 @@ import android.view.WindowInsetsAnimation
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import com.thunder.glass.internal.GlassLog
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
@@ -75,7 +76,8 @@ internal class SmartContent(
 
     private val prefs = activity.getSharedPreferences("thunder_glass_smart", Context.MODE_PRIVATE)
     private val ease = PathInterpolator(0.2f, 0.9f, 0.25f, 1f)
-    private val sheetColor = if (night) Color.argb(244, 16, 18, 24) else Color.argb(244, 243, 244, 250)
+    // colour of the fades at the top / bottom (the page itself is a lighter, blurred tint, see SmartPage.Panel)
+    private val sheetColor = if (night) Color.argb(205, 12, 14, 20) else Color.argb(205, 242, 245, 252)
     private val track = if (night) Color.argb(54, 255, 255, 255) else Color.argb(46, 60, 70, 90)
     private val blue = Color.rgb(10, 132, 255)
 
@@ -93,21 +95,30 @@ internal class SmartContent(
     private var cups = 0
     private var waterText: TextView? = null
     private var waterSub: TextView? = null
+    private fun goal() = prefs.getInt("water_goal", 8)
+    private fun cupMl() = prefs.getInt("water_cup_ml", 250)
     private var waterBar: ThinBar? = null
 
-    // search
-    private class AppEntry(val label: String, val lower: String, val comp: ComponentName, val info: ResolveInfo)
+    // search page (opens from the pill) and the water settings sheet
+    private class AppEntry(val label: String, val lower: String, val pkg: String, val comp: ComponentName?, val ri: ResolveInfo?)
 
     @Volatile
     private var appCache: List<AppEntry>? = null
     private var loadingApps = false
     private var searching = false
-    private var searchEt: EditText? = null
-    private var clearBtn: View? = null
-    private var resultsBox: LinearLayout? = null
-    private var searchInner: LinearLayout? = null
+    private var rootView: FrameLayout? = null
+    private var pillView: View? = null
     private var scrollView: ScrollView? = null
+    private var searchOverlay: FrameLayout? = null
+    private var searchBar: View? = null
+    private var searchBg: View? = null
+    private var searchScroll: ScrollView? = null
+    private var searchList: LinearLayout? = null
+    private var searchEt: EditText? = null
+    private var searchFromY = 0f
     private var firstMatch: AppEntry? = null
+    private var waterOverlay: FrameLayout? = null
+    private var topInsetPx = 0
     private var bottomInsetPx = 0
 
     val view: View = build()
@@ -128,13 +139,20 @@ internal class SmartContent(
         view.postDelayed({ loadApps() }, 700L)
     }
 
-    fun isSearching() = searching
+    /** True while the search page or the water settings are open (they own Back). */
+    fun isSearching() = searching || waterOverlay != null
 
-    /** Back: the search closes first. True if it was consumed here. */
+    /** Back: the search page / water settings close first. True if it was consumed here. */
     fun handleBack(): Boolean {
-        if (!searching) return false
-        setSearching(false)
-        return true
+        if (searching) {
+            closeSearch()
+            return true
+        }
+        if (waterOverlay != null) {
+            closeWaterSettings()
+            return true
+        }
+        return false
     }
 
     fun release() {
@@ -172,21 +190,20 @@ internal class SmartContent(
         return c
     }
 
-    /**
-     * Frosted look without any live blur: a soft diagonal translucent fill and a hairline highlight. [solid] = more opaque
-     * (the search results, which must stay readable over the dimmed page).
-     */
+    /** Frosted card: a flat 70 % translucent fill and a hairline highlight, no live blur (the page behind is blurred once by the panel). */
     private fun frost(radius: Float, solid: Boolean): GradientDrawable {
-        val colors = when {
-            solid && night -> intArrayOf(Color.argb(245, 38, 40, 50), Color.argb(245, 30, 32, 40))
-            solid -> intArrayOf(Color.argb(250, 255, 255, 255), Color.argb(245, 240, 244, 252))
-            night -> intArrayOf(Color.argb(84, 255, 255, 255), Color.argb(48, 255, 255, 255))
-            else -> intArrayOf(Color.argb(210, 255, 255, 255), Color.argb(150, 234, 240, 252))
+        // one flat colour (cheap to draw): 70 % opaque for the cards, almost opaque for the sheets that must stay readable
+        val fill = when {
+            solid && night -> Color.argb(246, 34, 36, 46)
+            solid -> Color.argb(250, 252, 253, 255)
+            night -> Color.argb(178, 44, 46, 58)
+            else -> Color.argb(178, 255, 255, 255)
         }
-        return GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
+        return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius
-            setStroke(dpi(1f), if (night) Color.argb(48, 255, 255, 255) else Color.argb(175, 255, 255, 255))
+            setColor(fill)
+            setStroke(dpi(1f), if (night) Color.argb(46, 255, 255, 255) else Color.argb(190, 255, 255, 255))
         }
     }
 
@@ -260,18 +277,10 @@ internal class SmartContent(
             overScrollMode = View.OVER_SCROLL_ALWAYS // stretches at the ends on Android 12+
             clipToPadding = false
             addView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            // while searching the page is dimmed: a tap on it ends the search instead of hitting a card
-            setOnTouchListener { _, e ->
-                if (searching && e.actionMasked == MotionEvent.ACTION_DOWN) {
-                    setSearching(false)
-                    true
-                } else {
-                    false
-                }
-            }
         }
         scrollView = scroll
         bottomInsetPx = bottomInset
+        topInsetPx = topInset
 
         val root = FrameLayout(activity)
         root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
@@ -290,38 +299,25 @@ internal class SmartContent(
             },
             FrameLayout.LayoutParams(-1, bottomInset + dpi(104f), Gravity.BOTTOM)
         )
-        // results (hidden until you type) above the search pill; both move up with the keyboard
-        val layer = FrameLayout(activity)
-        val inner = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        searchInner = inner
-        val results = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            background = frost(dp(24f), true)
-            setPadding(0, dpi(6f), 0, dpi(6f))
-            isClickable = true
-        }
-        resultsBox = results
-        inner.addView(results, lp().apply { bottomMargin = dpi(10f) })
-        inner.addView(searchPill(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpi(52f)))
-        layer.addView(inner, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
-        items += layer
+        val pill = searchPill()
+        items += pill
         root.addView(
-            layer,
-            FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
+            pill,
+            FrameLayout.LayoutParams(-1, dpi(52f), Gravity.BOTTOM).apply {
                 marginStart = dpi(16f); marginEnd = dpi(16f); bottomMargin = bottomInset + dpi(14f)
             }
         )
-        // keyboard: the pill follows it while it slides, and settles on the final value
+        rootView = root
+        // the keyboard: the search results keep clear of it (the field is at the top, so it never hides)
         try {
             root.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
                 override fun onProgress(insets: WindowInsets, runningAnimations: MutableList<WindowInsetsAnimation>): WindowInsets {
-                    shiftForKeyboard(insets)
+                    onKeyboard(insets)
                     return insets
                 }
             })
             root.setOnApplyWindowInsetsListener { v, insets ->
-                shiftForKeyboard(insets)
+                onKeyboard(insets)
                 v.onApplyWindowInsets(insets)
             }
         } catch (_: Throwable) {
@@ -329,9 +325,11 @@ internal class SmartContent(
         return root
     }
 
-    private fun shiftForKeyboard(insets: WindowInsets) {
+    private fun onKeyboard(insets: WindowInsets) {
         val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
-        searchInner?.translationY = -(ime - bottomInsetPx).coerceAtLeast(0).toFloat()
+        val sv = searchScroll ?: return
+        val b = maxOf(ime, bottomInsetPx) + dpi(16f)
+        if (sv.paddingBottom != b) sv.setPadding(sv.paddingLeft, sv.paddingTop, sv.paddingRight, b)
     }
 
     private fun headerBlock(): View {
@@ -490,6 +488,7 @@ internal class SmartContent(
         starters += { d -> bar.animateTo(day / total.toFloat(), d) }
         c.addView(bar, LinearLayout.LayoutParams(-1, dpi(6f)).apply { topMargin = dpi(14f) })
         c.addView(label("Day $day of $total  ·  ${total - day} days left  ·  $pct% of the year", 12.5f, secondary), lp().apply { topMargin = dpi(10f) })
+        c.setOnClickListener { openSettings(Intent(Settings.ACTION_DATE_SETTINGS)) }
         return c
     }
 
@@ -528,7 +527,7 @@ internal class SmartContent(
         c.addView(header(Glyph.DROP, Color.rgb(41, 168, 224), "Water"))
 
         val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val big = label("$cups / $WATER_GOAL", 40f, primary).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
+        val big = label("$cups / ${goal()}", 40f, primary).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
         waterText = big
         row.addView(big, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(roundButton("−", false) { addCups(-1) }, LinearLayout.LayoutParams(dpi(46f), dpi(46f)))
@@ -540,12 +539,13 @@ internal class SmartContent(
         c.addView(sub, lp().apply { topMargin = dpi(2f) })
         val bar = ThinBar(activity, Color.rgb(41, 168, 224), track)
         waterBar = bar
-        starters += { d -> bar.animateTo(cups / WATER_GOAL.toFloat(), d) }
+        starters += { d -> bar.animateTo((cups / goal().toFloat()).coerceIn(0f, 1f), d) }
         c.addView(bar, LinearLayout.LayoutParams(-1, dpi(6f)).apply { topMargin = dpi(12f) })
+        c.setOnClickListener { showWaterSettings() } // tap the card (not the buttons): goal and cup size
         return c
     }
 
-    private fun waterLine() = "cups  ·  " + "%.2f".format(cups * WATER_CUP_ML / 1000f) + " L of " + "%.1f".format(WATER_GOAL * WATER_CUP_ML / 1000f) + " L"
+    private fun waterLine() = "cups  ·  " + "%.2f".format(cups * cupMl() / 1000f) + " L of " + "%.1f".format(goal() * cupMl() / 1000f) + " L"
 
     private fun addCups(d: Int) {
         val next = (cups + d).coerceIn(0, WATER_MAX)
@@ -554,14 +554,14 @@ internal class SmartContent(
         val cal = Calendar.getInstance()
         prefs.edit().putInt("water_day", cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)).putInt("water_cups", cups).apply()
         waterText?.let {
-            it.text = "$cups / $WATER_GOAL"
+            it.text = "$cups / ${goal()}"
             it.scaleX = 1.08f
             it.scaleY = 1.08f
             it.pivotX = 0f
             it.animate().scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).start()
         }
         waterSub?.text = waterLine()
-        waterBar?.animateTo((cups / WATER_GOAL.toFloat()).coerceAtMost(1f), 0L)
+        waterBar?.animateTo((cups / goal().toFloat()).coerceAtMost(1f), 0L)
         try {
             view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
         } catch (_: Throwable) {
@@ -606,6 +606,7 @@ internal class SmartContent(
         starters += { d -> bar.animateTo(if (pct >= 0) pct / 100f else 0f, d) }
         c.addView(bar, LinearLayout.LayoutParams(-1, dpi(6f)))
         c.addView(label((if (charging) "Charging" else "On battery") + "  ·  " + "%.1f".format(temp) + " °C", 13f, secondary), lp().apply { topMargin = dpi(10f) })
+        c.setOnClickListener { openSettings(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)) }
         return c
     }
 
@@ -621,19 +622,22 @@ internal class SmartContent(
         val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false }
         row.addView(
             donutCard(Glyph.STORAGE, Color.rgb(10, 110, 230), "Storage", if (total > 0) used.toFloat() / total else 0f,
-                "${gb(used)} of ${gb(total)}", "${gb(free)} free"),
+                "${gb(used)} of ${gb(total)}", "${gb(free)} free",
+                Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS), Intent(Settings.ACTION_MEMORY_CARD_SETTINGS)),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dpi(6f) }
         )
         row.addView(
             donutCard(Glyph.MEMORY, Color.rgb(255, 149, 0), "Memory", if (mi.totalMem > 0) mUsed.toFloat() / mi.totalMem else 0f,
-                "${gb(mUsed)} of ${gb(mi.totalMem)}", "${gb(mi.availMem)} free"),
+                "${gb(mUsed)} of ${gb(mi.totalMem)}", "${gb(mi.availMem)} free",
+                Intent(Settings.ACTION_DEVICE_INFO_SETTINGS), Intent(Settings.ACTION_SETTINGS)),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpi(6f) }
         )
         return row
     }
 
-    private fun donutCard(kind: Int, color: Int, title: String, fraction: Float, line1: String, line2: String): View {
+    private fun donutCard(kind: Int, color: Int, title: String, fraction: Float, line1: String, line2: String, vararg settings: Intent): View {
         val c = card()
+        c.setOnClickListener { openSettings(*settings) }
         c.setPadding(dpi(14f), dpi(16f), dpi(14f), dpi(16f))
         c.addView(header(kind, color, title))
         val d = Donut(activity, fraction, color, track, primary, secondary)
@@ -646,14 +650,76 @@ internal class SmartContent(
 
     private fun gb(bytes: Long) = "%.1f GB".format(bytes / 1_000_000_000.0)
 
+    // ---- search page
+
     private fun searchPill(): View {
         val pill = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dpi(20f), 0, dpi(12f), 0)
             background = frost(dp(26f), false)
+            isClickable = true
+            setOnClickListener { openSearch() }
         }
+        pressable(pill)
         pill.addView(Glyph(activity, Glyph.SEARCH, secondary), LinearLayout.LayoutParams(dpi(22f), dpi(22f)))
+        pill.addView(
+            label("Search apps and web", 16f, secondary),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dpi(14f) }
+        )
+        pillView = pill
+        return pill
+    }
+
+    /**
+     * The pill opens into a search page: the field glides from the pill to the top while the page fades in, the keyboard comes up
+     * (it can't hide the field) and the results appear under it as you type. Closing plays it backwards.
+     */
+    private fun openSearch() {
+        if (searching) return
+        val root = rootView ?: return
+        val pill = pillView ?: return
+        searching = true
+        GlassLog.d("smart page: search page opened")
+        loadApps()
+        try {
+            activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+        } catch (_: Throwable) {
+        }
+
+        val rl = IntArray(2)
+        val pl = IntArray(2)
+        root.getLocationInWindow(rl)
+        pill.getLocationInWindow(pl)
+        val barTop = topInsetPx + dpi(10f)
+        searchFromY = (pl[1] - rl[1] - barTop).toFloat()
+
+        val ov = FrameLayout(activity)
+        val bg = View(activity).apply {
+            setBackgroundColor(if (night) Color.argb(244, 14, 16, 22) else Color.argb(246, 244, 246, 252))
+            alpha = 0f
+            isClickable = true
+        }
+        ov.addView(bg, FrameLayout.LayoutParams(-1, -1))
+
+        val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val sv = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_ALWAYS
+            clipToPadding = false
+            setPadding(dpi(16f), 0, dpi(16f), bottomInsetPx + dpi(16f))
+            alpha = 0f
+            addView(list, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        ov.addView(sv, FrameLayout.LayoutParams(-1, -1).apply { topMargin = barTop + dpi(52f) + dpi(14f) })
+
+        val bar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpi(20f), 0, dpi(6f), 0)
+            background = frost(dp(26f), true)
+        }
+        bar.addView(Glyph(activity, Glyph.SEARCH, secondary), LinearLayout.LayoutParams(dpi(22f), dpi(22f)))
         val et = EditText(activity).apply {
             background = null
             hint = "Search apps and web"
@@ -664,13 +730,6 @@ internal class SmartContent(
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setPadding(0, 0, 0, 0)
-            // not focusable until touched: otherwise it grabs the initial focus when the page opens
-            isFocusable = false
-            isFocusableInTouchMode = false
-            setOnTouchListener { v, e ->
-                if (e.actionMasked == MotionEvent.ACTION_DOWN) setSearching(true)
-                false
-            }
             setOnEditorActionListener { _, id, _ ->
                 if (id == EditorInfo.IME_ACTION_SEARCH) {
                     openBest()
@@ -683,45 +742,79 @@ internal class SmartContent(
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) {
-                    clearBtn?.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
                     updateResults(s?.toString().orEmpty())
                 }
             })
         }
+        bar.addView(et, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpi(14f) })
+        bar.addView(
+            label("Cancel", 15f, blue, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dpi(12f), 0, dpi(12f), 0)
+                isClickable = true
+                setOnClickListener { closeSearch() }
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        ov.addView(
+            bar,
+            FrameLayout.LayoutParams(-1, dpi(52f), Gravity.TOP).apply { marginStart = dpi(16f); marginEnd = dpi(16f); topMargin = barTop }
+        )
+
+        searchOverlay = ov
+        searchBar = bar
+        searchBg = bg
+        searchScroll = sv
+        searchList = list
         searchEt = et
-        pill.addView(et, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpi(14f) })
-        val clear = label("✕", 15f, secondary).apply {
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            isClickable = true
-            setOnClickListener { et.setText("") }
-        }
-        clearBtn = clear
-        pill.addView(clear, LinearLayout.LayoutParams(dpi(40f), dpi(40f)))
-        return pill
+        root.addView(ov, FrameLayout.LayoutParams(-1, -1))
+        updateResults("")
+
+        // the field glides up from the pill, the page fades in behind it, the results rise in
+        pill.animate().cancel()
+        pill.alpha = 0f
+        bar.translationY = searchFromY
+        bar.animate().translationY(0f).setDuration(380).setInterpolator(ease).start()
+        bg.animate().alpha(1f).setDuration(300).setInterpolator(ease).start()
+        sv.translationY = dp(18f)
+        sv.animate().alpha(1f).translationY(0f).setStartDelay(120).setDuration(340).setInterpolator(ease).start()
+
+        // keyboard: asked for twice (the first can come before the field has window focus)
+        val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        et.requestFocus()
+        ov.postDelayed({ if (searching) { et.requestFocus(); imm?.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT) } }, 120L)
+        ov.postDelayed({ if (searching && imm?.isActive(et) != true) imm?.showSoftInput(et, 0) }, 420L)
     }
 
-    private fun setSearching(on: Boolean) {
-        if (searching == on) return
-        searching = on
-        val et = searchEt ?: return
-        val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        if (on) {
-            loadApps()
-            scrollView?.animate()?.alpha(0.16f)?.setDuration(220)?.setInterpolator(ease)?.start()
-            et.isFocusable = true
-            et.isFocusableInTouchMode = true
-            et.requestFocus()
-            et.post { imm?.showSoftInput(et, 0) }
-            updateResults(et.text.toString())
-        } else {
-            et.setText("")
-            et.clearFocus()
-            et.isFocusable = false
-            et.isFocusableInTouchMode = false
-            imm?.hideSoftInputFromWindow(et.windowToken, 0)
-            hideResults()
-            scrollView?.animate()?.alpha(1f)?.setDuration(260)?.setInterpolator(ease)?.start()
+    private fun closeSearch() {
+        if (!searching) return
+        searching = false
+        val ov = searchOverlay ?: return
+        val bar = searchBar
+        val bg = searchBg
+        val sv = searchScroll
+        val pill = pillView
+        val from = searchFromY
+        try {
+            (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(searchEt?.windowToken ?: view.windowToken, 0)
+        } catch (_: Throwable) {
+        }
+        searchEt?.clearFocus()
+        searchOverlay = null
+        searchBar = null
+        searchBg = null
+        searchScroll = null
+        searchList = null
+        searchEt = null
+        sv?.animate()?.alpha(0f)?.setStartDelay(0)?.setDuration(130)?.start()
+        bar?.animate()?.translationY(from)?.setDuration(340)?.setInterpolator(ease)?.start()
+        pill?.animate()?.alpha(1f)?.setStartDelay(200)?.setDuration(160)?.start()
+        bg?.animate()?.alpha(0f)?.setDuration(300)?.withEndAction {
+            (ov.parent as? ViewGroup)?.removeView(ov)
+            pill?.alpha = 1f
+        }?.start() ?: run {
+            (ov.parent as? ViewGroup)?.removeView(ov)
+            pill?.alpha = 1f
         }
     }
 
@@ -730,15 +823,28 @@ internal class SmartContent(
         loadingApps = true
         Thread {
             val pm = activity.packageManager
-            val list = try {
+            var list: List<AppEntry> = try {
                 pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0).mapNotNull { ri ->
                     val ai = ri.activityInfo ?: return@mapNotNull null
                     val name = ri.loadLabel(pm)?.toString() ?: return@mapNotNull null
-                    AppEntry(name, name.lowercase(Locale.getDefault()), ComponentName(ai.packageName, ai.name), ri)
+                    AppEntry(name, name.lowercase(Locale.getDefault()), ai.packageName, ComponentName(ai.packageName, ai.name), ri)
                 }.distinctBy { it.comp }
             } catch (_: Throwable) {
                 emptyList()
             }
+            if (list.isEmpty()) {
+                // package visibility can hide the launcher activities: fall back to every app that has a launch intent
+                list = try {
+                    pm.getInstalledApplications(0).mapNotNull { ai ->
+                        if (pm.getLaunchIntentForPackage(ai.packageName) == null) return@mapNotNull null
+                        val name = pm.getApplicationLabel(ai).toString()
+                        AppEntry(name, name.lowercase(Locale.getDefault()), ai.packageName, null, null)
+                    }
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+            GlassLog.d("smart page: ${list.size} apps loaded for search")
             appCache = list
             activity.runOnUiThread { if (searching) updateResults(searchEt?.text?.toString().orEmpty()) }
         }.start()
@@ -751,92 +857,90 @@ internal class SmartContent(
         else -> 2
     }
 
+    private fun resultsCard() = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        background = frost(dp(24f), false)
+        setPadding(0, dpi(6f), 0, dpi(6f))
+    }
+
     private fun updateResults(q: String) {
-        val box = resultsBox ?: return
+        val list = searchList ?: return
         val query = q.trim()
-        if (!searching || query.isEmpty()) {
+        list.removeAllViews()
+        if (query.isEmpty()) {
             firstMatch = null
-            hideResults()
+            if (recentPkgs.isNotEmpty()) {
+                list.addView(
+                    label("RECENT", 12.5f, secondary, true).apply { letterSpacing = 0.08f; setPadding(dpi(8f), 0, 0, dpi(8f)) },
+                    lp()
+                )
+                val card = resultsCard()
+                for (p in recentPkgs) card.addView(pkgRow(p))
+                list.addView(card, lp())
+            }
             return
         }
         val lower = query.lowercase(Locale.getDefault())
-        val matches = (appCache ?: emptyList())
+        val cache = appCache
+        val matches = (cache ?: emptyList())
             .filter { it.lower.contains(lower) }
             .sortedWith(compareBy({ rank(it.lower, lower) }, { it.lower }))
             .take(MAX_APP_RESULTS)
         firstMatch = matches.firstOrNull()
-        box.removeAllViews()
-        for (m in matches) box.addView(appRow(m))
-        box.addView(webRow(query))
-        showResults()
+        GlassLog.d("smart page: search '$query' -> ${matches.size} apps (of ${cache?.size ?: -1})")
+        val card = resultsCard()
+        for (m in matches) card.addView(appRow(m))
+        card.addView(webRow(query))
+        list.addView(card, lp())
     }
 
-    private fun showResults() {
-        val box = resultsBox ?: return
-        if (box.visibility == View.VISIBLE && box.alpha >= 1f) return
-        box.animate().cancel()
-        if (box.visibility != View.VISIBLE) {
-            box.alpha = 0f
-            box.translationY = dp(14f)
-            box.visibility = View.VISIBLE
-        }
-        box.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(ease).start()
-    }
-
-    private fun hideResults() {
-        val box = resultsBox ?: return
-        if (box.visibility != View.VISIBLE) return
-        box.animate().cancel()
-        box.animate().alpha(0f).translationY(dp(10f)).setDuration(150).withEndAction {
-            if (!searching || firstMatch == null && searchEt?.text.isNullOrBlank()) {
-                box.visibility = View.GONE
-                box.removeAllViews()
-            }
-        }.start()
-    }
-
-    private fun appRow(m: AppEntry): View {
+    private fun iconRow(icon: View, text: String, onClick: () -> Unit): View {
         val row = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpi(16f), dpi(7f), dpi(16f), dpi(7f))
+            setPadding(dpi(16f), dpi(8f), dpi(16f), dpi(8f))
             isClickable = true
-            setOnClickListener { openApp(m) }
-        }
-        val icon = ImageView(activity).apply {
-            try { setImageDrawable(m.info.loadIcon(activity.packageManager)) } catch (_: Throwable) { }
+            setOnClickListener { onClick() }
         }
         row.addView(icon, LinearLayout.LayoutParams(dpi(40f), dpi(40f)))
         row.addView(
-            label(m.label, 16f, primary).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
+            label(text, 16f, primary).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpi(14f) }
         )
         return row
     }
 
-    private fun webRow(q: String): View {
-        val row = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpi(16f), dpi(9f), dpi(16f), dpi(9f))
-            isClickable = true
-            setOnClickListener { webSearch(q) }
+    private fun appIcon(m: AppEntry) = ImageView(activity).apply {
+        try {
+            setImageDrawable(m.ri?.loadIcon(activity.packageManager) ?: activity.packageManager.getApplicationIcon(m.pkg))
+        } catch (_: Throwable) {
         }
+    }
+
+    private fun appRow(m: AppEntry): View = iconRow(appIcon(m), m.label) { openApp(m) }
+
+    private fun pkgRow(pkg: String): View {
+        val pm = activity.packageManager
+        val name = try { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } catch (_: Throwable) { pkg }
+        val icon = ImageView(activity).apply { try { setImageDrawable(pm.getApplicationIcon(pkg)) } catch (_: Throwable) { } }
+        return iconRow(icon, name) { pm.getLaunchIntentForPackage(pkg)?.let { launch(it) } }
+    }
+
+    private fun webRow(q: String): View {
         val badge = FrameLayout(activity).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(blue) }
         }
         badge.addView(Glyph(activity, Glyph.SEARCH, Color.WHITE), FrameLayout.LayoutParams(dpi(20f), dpi(20f), Gravity.CENTER))
-        row.addView(badge, LinearLayout.LayoutParams(dpi(40f), dpi(40f)))
-        row.addView(
-            label("Search Google for “$q”", 16f, primary).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpi(14f) }
-        )
-        return row
+        return iconRow(badge, "Search Google for “$q”") { webSearch(q) }
     }
 
     private fun openApp(m: AppEntry) {
-        launch(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(m.comp)
-            .addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
+        val i = if (m.comp != null) {
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(m.comp).addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        } else {
+            activity.packageManager.getLaunchIntentForPackage(m.pkg) ?: return
+        }
+        launch(i)
     }
 
     /** Keyboard "search" key: the best app if there is one, otherwise the web. */
@@ -851,6 +955,98 @@ internal class SmartContent(
         if (!launch(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, q))) {
             launch(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))))
         }
+    }
+
+    // ---- every card opens its own settings
+
+    private fun openSettings(vararg intents: Intent) {
+        for (i in intents) if (launch(i)) return
+    }
+
+    // ---- water settings (goal and cup size)
+
+    private fun showWaterSettings() {
+        val root = rootView ?: return
+        if (waterOverlay != null) return
+        val ov = FrameLayout(activity).apply {
+            isClickable = true
+            setOnClickListener { closeWaterSettings() }
+        }
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpi(22f), dpi(20f), dpi(22f), dpi(16f))
+            background = frost(dp(30f), true)
+            isClickable = true
+        }
+        card.addView(header(Glyph.DROP, Color.rgb(41, 168, 224), "Water settings"))
+        val cupSizes = intArrayOf(100, 150, 200, 250, 300, 350, 500)
+        val goalText = label("", 22f, primary)
+        val cupText = label("", 22f, primary)
+        fun refresh() {
+            goalText.text = "${goal()} cups"
+            cupText.text = "${cupMl()} ml"
+            refreshWater()
+        }
+        fun stepRow(title: String, value: TextView, minus: () -> Unit, plus: () -> Unit): View {
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val left = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            left.addView(label(title, 13.5f, secondary))
+            left.addView(value)
+            row.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(roundButton("−", false) { minus(); refresh() }, LinearLayout.LayoutParams(dpi(44f), dpi(44f)))
+            row.addView(roundButton("+", true) { plus(); refresh() }, LinearLayout.LayoutParams(dpi(44f), dpi(44f)).apply { marginStart = dpi(10f) })
+            return row
+        }
+        card.addView(
+            stepRow("Daily goal", goalText,
+                { prefs.edit().putInt("water_goal", (goal() - 1).coerceAtLeast(1)).apply() },
+                { prefs.edit().putInt("water_goal", (goal() + 1).coerceAtMost(WATER_MAX)).apply() }),
+            lp().apply { topMargin = dpi(16f) }
+        )
+        card.addView(
+            stepRow("Cup size", cupText,
+                { val i = cupSizes.indexOfFirst { it >= cupMl() }.coerceAtLeast(0); prefs.edit().putInt("water_cup_ml", cupSizes[(i - 1).coerceAtLeast(0)]).apply() },
+                { val i = cupSizes.indexOfFirst { it > cupMl() }; prefs.edit().putInt("water_cup_ml", if (i < 0) cupSizes.last() else cupSizes[i]).apply() }),
+            lp().apply { topMargin = dpi(14f) }
+        )
+        card.addView(
+            label("Done", 16f, blue, true).apply {
+                gravity = Gravity.CENTER
+                isClickable = true
+                setOnClickListener { closeWaterSettings() }
+            },
+            LinearLayout.LayoutParams(-1, dpi(44f)).apply { topMargin = dpi(14f) }
+        )
+        refresh()
+        ov.addView(
+            card,
+            FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { marginStart = dpi(24f); marginEnd = dpi(24f) }
+        )
+        root.addView(ov, FrameLayout.LayoutParams(-1, -1))
+        waterOverlay = ov
+        card.alpha = 0f
+        card.scaleX = 0.92f
+        card.scaleY = 0.92f
+        card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).start()
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 260
+            addUpdateListener { ov.setBackgroundColor(Color.argb((it.animatedFraction * 90f).toInt(), 0, 0, 0)) }
+            start()
+        }
+    }
+
+    private fun closeWaterSettings() {
+        val ov = waterOverlay ?: return
+        waterOverlay = null
+        ov.isClickable = false
+        ov.animate().alpha(0f).setDuration(200).withEndAction { (ov.parent as? ViewGroup)?.removeView(ov) }.start()
+    }
+
+    /** Goal or cup size changed: redraw the water card. */
+    private fun refreshWater() {
+        waterText?.text = "$cups / ${goal()}"
+        waterSub?.text = waterLine()
+        waterBar?.animateTo((cups / goal().toFloat()).coerceIn(0f, 1f), 0L)
     }
 
     // ---- views
@@ -1070,9 +1266,7 @@ internal class SmartContent(
     }
 
     private companion object {
-        const val WATER_GOAL = 8
         const val WATER_MAX = 20
-        const val WATER_CUP_ML = 250
         const val MAX_APP_RESULTS = 5
     }
 }

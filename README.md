@@ -158,3 +158,12 @@ cards out of the status bar and the search pill. Water goal / cup size: `WATER_G
   search key opens the best app, or the web if there is none. The pill and results follow the keyboard (WindowInsetsAnimation).
 - Back: works while the page is still sliding in; an open search closes first, then the page; 3-button / key back goes through
   `Gesture.dispatchKeyEvent`; with predictive back (Android 14+) the page follows the back swipe and springs back if cancelled.
+
+## Smart page: frosted page, search page, settings per card
+
+- The page is frosted: a light tint, with the home screen behind it blurred once (`applyBlur`, RenderEffect on `android.R.id.content`,
+  Android 12+, `BLUR_DP`). Cards are flat 70 % translucent fills (cheap): `frost()` in SmartContent.
+- Search: the pill opens a search page (the field glides from the pill to the top, keyboard up, results under it). Apps first, last row
+  "Search Google for ...". Empty field shows your recent apps. Logs: `adb logcat -s ThunderGlass | grep "smart page"`.
+- Every card opens its own settings: Today -> Date & time, Battery -> Battery usage, Storage -> Storage, Memory -> About phone,
+  Water -> its own goal / cup size sheet.
