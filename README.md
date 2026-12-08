@@ -142,3 +142,11 @@ Strong on the small icon, gone when it fills the screen. Off switch: `settings p
 - Curves are eased in over their first 5 %: a late first frame no longer shows as a jump.
 - BackdropCapture runs at most ~30 fps while an app opens / closes (`LAUNCH_INTERVAL_MS`), so it does not compete with the zoom.
 - Edit bar shows 5 buttons whole and the 6th half, the rest scrolls sideways (`VISIBLE_BUTTONS`).
+
+## Smart page redesign (SmartContent)
+
+The page is now built by `SmartContent.kt`: greeting, 10 quick buttons (torch toggles; the rest open Internet / Bluetooth / Calculator / Camera /
+Alarm / Timer / Calendar / Downloads / Settings), Today (+ year progress), Recent from home (only when there are any), Water counter
+(saved per day in prefs `thunder_glass_smart`), Battery, Storage and Memory rings, and a search pill. Cards rise in one by one while the panel
+slides open, bars / rings fill and numbers count up, cards sink under the finger, the list stretches at its ends, and a fade keeps scrolled
+cards out of the status bar and the search pill. Water goal / cup size: `WATER_GOAL`, `WATER_CUP_ML`.

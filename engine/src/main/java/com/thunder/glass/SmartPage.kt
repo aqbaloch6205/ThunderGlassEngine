@@ -247,6 +247,10 @@ internal object SmartPage {
         private var closing = false
         private var anim: ValueAnimator? = null
         private var backCallback: OnBackInvokedCallback? = null
+        private val content = SmartContent(
+            activity, night, primary, secondary,
+            recent(activity).filter { activity.packageManager.getLaunchIntentForPackage(it) != null }.take(SHOWN_RECENT)
+        ) { close(true) }
 
         // closing swipe (finger moving left over the opened panel)
         private var closeDrag = false
@@ -265,7 +269,7 @@ internal object SmartPage {
             addView(scrim, FrameLayout.LayoutParams(-1, -1))
             sheet.setBackgroundColor(if (night) Color.argb(244, 16, 18, 24) else Color.argb(244, 243, 244, 250))
             addView(sheet, FrameLayout.LayoutParams(-1, -1))
-            sheet.addView(buildContent(), FrameLayout.LayoutParams(-1, -1))
+            sheet.addView(content.view, FrameLayout.LayoutParams(-1, -1))
             sheet.addView(
                 TextView(activity).apply {
                     text = "✕"
@@ -283,162 +287,6 @@ internal object SmartPage {
                     marginEnd = dpi(20f)
                 }
             )
-        }
-
-        // ---- content
-
-        private fun card(): LinearLayout {
-            val c = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dpi(18f), dpi(16f), dpi(18f), dpi(16f))
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(26f)
-                    setColor(if (night) Color.argb(60, 255, 255, 255) else Color.argb(150, 255, 255, 255))
-                }
-            }
-            Guard.run(TAG, Unit) { GlassEngine.attach(c, PrefKeys.POPUP, 1.2f) }
-            return c
-        }
-
-        private fun label(text: String, sp: Float, color: Int, bold: Boolean = false) = TextView(activity).apply {
-            this.text = text
-            setTextColor(color)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-            if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        }
-
-        private fun buildContent(): View {
-            val col = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dpi(18f), dpi(96f), dpi(18f), dpi(40f))
-            }
-            // clock + date
-            col.addView(TextClock(activity).apply {
-                format12Hour = "h:mm"
-                format24Hour = "HH:mm"
-                setTextColor(primary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 64f)
-                typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-            })
-            col.addView(TextClock(activity).apply {
-                format12Hour = "EEEE, d MMMM"
-                format24Hour = "EEEE, d MMMM"
-                setTextColor(secondary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            }, lp().apply { bottomMargin = dpi(22f) })
-
-            col.addView(recentCard(), lp())
-            col.addView(batteryCard(), lp())
-            col.addView(storageCard(), lp())
-            col.addView(memoryCard(), lp())
-            return ScrollView(activity).apply {
-                isVerticalScrollBarEnabled = false
-                overScrollMode = View.OVER_SCROLL_NEVER
-                addView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            }
-        }
-
-        private fun lp() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            .apply { bottomMargin = dpi(14f) }
-
-        private fun recentCard(): View {
-            val c = card()
-            c.addView(label("Recent from home", 14f, secondary, true))
-            val pm = activity.packageManager
-            val pkgs = recent(activity).filter { pm.getLaunchIntentForPackage(it) != null }.take(SHOWN_RECENT)
-            if (pkgs.isEmpty()) {
-                c.addView(label("Apps you open from the home screen show up here.", 14f, primary), lp().apply { topMargin = dpi(10f) })
-                return c
-            }
-            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            for (p in pkgs) {
-                val cell = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    setOnClickListener {
-                        try {
-                            pm.getLaunchIntentForPackage(p)?.let { i ->
-                                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                activity.startActivity(i)
-                            }
-                        } catch (_: Throwable) {
-                        }
-                        close(true)
-                    }
-                }
-                val icon = ImageView(activity).apply {
-                    try { setImageDrawable(pm.getApplicationIcon(p)) } catch (_: Throwable) { }
-                }
-                cell.addView(icon, LinearLayout.LayoutParams(dpi(50f), dpi(50f)))
-                val name = try { pm.getApplicationLabel(pm.getApplicationInfo(p, 0)).toString() } catch (_: Throwable) { p }
-                cell.addView(
-                    label(name, 11f, secondary).apply { maxLines = 1; gravity = Gravity.CENTER; ellipsize = android.text.TextUtils.TruncateAt.END },
-                    LinearLayout.LayoutParams(dpi(62f), ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(6f) }
-                )
-                row.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            }
-            c.addView(row, lp().apply { topMargin = dpi(12f); bottomMargin = 0 })
-            return c
-        }
-
-        private fun batteryCard(): View {
-            val c = card()
-            val i = activity.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            val level = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-            val scale = i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-            val pct = if (level >= 0 && scale > 0) level * 100 / scale else -1
-            val status = i?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
-            val temp = (i?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
-            c.addView(label("Battery", 14f, secondary, true))
-            c.addView(label(if (pct >= 0) "$pct%" else "-", 30f, primary), lp().apply { topMargin = dpi(4f); bottomMargin = dpi(8f) })
-            c.addView(Bar(activity, if (pct >= 0) pct / 100f else 0f, if (pct in 0..15 && !charging) Color.rgb(234, 67, 53) else Color.rgb(52, 199, 89)),
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpi(8f)))
-            c.addView(label((if (charging) "Charging" else "On battery") + "  ·  " + "%.1f".format(temp) + " °C", 13f, secondary),
-                lp().apply { topMargin = dpi(10f); bottomMargin = 0 })
-            return c
-        }
-
-        private fun storageCard(): View {
-            val c = card()
-            val st = StatFs(Environment.getDataDirectory().path)
-            val total = st.blockCountLong * st.blockSizeLong
-            val free = st.availableBlocksLong * st.blockSizeLong
-            val used = (total - free).coerceAtLeast(0L)
-            c.addView(label("Storage", 14f, secondary, true))
-            c.addView(label("${gb(used)} used of ${gb(total)}", 18f, primary), lp().apply { topMargin = dpi(4f); bottomMargin = dpi(8f) })
-            c.addView(Bar(activity, if (total > 0) used.toFloat() / total else 0f, Color.rgb(66, 133, 244)),
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpi(8f)))
-            return c
-        }
-
-        private fun memoryCard(): View {
-            val c = card()
-            val mi = ActivityManager.MemoryInfo()
-            (activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(mi)
-            val used = (mi.totalMem - mi.availMem).coerceAtLeast(0L)
-            c.addView(label("Memory", 14f, secondary, true))
-            c.addView(label("${gb(used)} used of ${gb(mi.totalMem)}", 18f, primary), lp().apply { topMargin = dpi(4f); bottomMargin = dpi(8f) })
-            c.addView(Bar(activity, if (mi.totalMem > 0) used.toFloat() / mi.totalMem else 0f, Color.rgb(175, 82, 222)),
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpi(8f)))
-            return c
-        }
-
-        private fun gb(bytes: Long) = "%.1f GB".format(bytes / 1_000_000_000.0)
-
-        private class Bar(context: Context, private val fraction: Float, private val color: Int) : View(context) {
-            private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            private val r = RectF()
-            override fun onDraw(canvas: Canvas) {
-                val h = height.toFloat()
-                paint.color = Color.argb(46, 128, 128, 140)
-                r.set(0f, 0f, width.toFloat(), h)
-                canvas.drawRoundRect(r, h / 2, h / 2, paint)
-                paint.color = color
-                r.set(0f, 0f, (width * fraction.coerceIn(0f, 1f)).coerceAtLeast(h), h)
-                canvas.drawRoundRect(r, h / 2, h / 2, paint)
-            }
         }
 
         // ---- motion
@@ -509,6 +357,7 @@ internal object SmartPage {
             anim?.cancel()
             anim = null
             ws?.translationX = 0f
+            content.release()
             (parent as? ViewGroup)?.removeView(this)
             if (current === this) current = null
         }
@@ -566,6 +415,7 @@ internal object SmartPage {
                 p.layout(0, 0, decor.width, decor.height)
                 p.setProgress(0f)
                 current = p
+                p.content.playIn() // the cards rise in while the panel is still sliding open
                 GlassLog.d("smart page opened by swipe")
                 return p
             }
