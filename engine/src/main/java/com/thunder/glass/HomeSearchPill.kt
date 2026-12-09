@@ -34,7 +34,7 @@ import java.util.WeakHashMap
  * search field (see SmartPage.openSearchFromHome and PageContent.openSearchOverHome in the smart page app).
  *
  * Needs only the launcher activity (getDragLayer / getHotseat), so it works in any launcher that loads this engine.
- * Settings (Settings.System): `thunder_glass_home_search` 1 = on (default), 0 = off; `thunder_glass_home_search_gap` = dp above the dock (default 14).
+ * Settings (Settings.System): `thunder_glass_home_search` 1 = on (default), 0 = off; `thunder_glass_home_search_gap` = dp above the dock / page dots (default auto, -1).
  * The pill only shows while the smart page app is connected, so it is never a dead button.
  */
 internal object HomeSearchPill {
@@ -60,27 +60,29 @@ internal object HomeSearchPill {
     class PillView(private val activity: Activity, private val hotseat: View) : View(activity) {
         private val d = resources.displayMetrics.density
         private fun sp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
-        val pillHeight = (44f * d).toInt()
+        // Size follows the screen: 36dp on a ~392dp-wide phone, scaled 0.85x..1.25x on narrower / wider screens (tablets, foldables).
+        private val k = (resources.configuration.screenWidthDp / 392f).coerceIn(0.85f, 1.25f)
+        val pillHeight = (36f * k * d).toInt()
         private val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.argb(if (night) 110 else 96, 24, 22, 38) }
         private val sheen = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d; color = android.graphics.Color.argb(58, 255, 255, 255) }
         private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2f * d
+            strokeWidth = pillHeight * 0.045f
             strokeCap = Paint.Cap.ROUND
             color = android.graphics.Color.argb(235, 255, 255, 255)
         }
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.argb(235, 255, 255, 255)
-            textSize = sp(15f)
+            textSize = pillHeight * 0.38f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
         private val label = "Search"
-        private val iconD = 20f * d
-        private val padL = 18f * d
-        private val padR = 22f * d
-        private val gapIcon = 9f * d
+        private val iconD = pillHeight * 0.46f
+        private val padL = pillHeight * 0.42f
+        private val padR = pillHeight * 0.52f
+        private val gapIcon = pillHeight * 0.22f
         private val rr = RectF()
         private val slop = ViewConfiguration.get(activity).scaledTouchSlop
 
@@ -90,7 +92,7 @@ internal object HomeSearchPill {
         private var downY = 0f
         private var cancelled = false
         private var slowAt = 0L
-        private var gapPx = 14f * d
+        private var gapPx = 10f * d
         private var allowed = true
         private val locA = IntArray(2)
         private val locB = IntArray(2)
@@ -141,6 +143,12 @@ internal object HomeSearchPill {
                     if (locC[1] < dockTop) dockTop = locC[1]
                 }
             }
+            // the page-indicator dots sit between the pages and the dock: stay above them too
+            val ind = (activity.call("getWorkspace") as? View)?.call("getPageIndicator") as? View
+            if (ind != null && ind.isShown && ind.height > 0 && ind.alpha > 0.05f) {
+                ind.getLocationOnScreen(locC)
+                if (locC[1] < dockTop && locC[1] > dockTop - 6 * pillHeight) dockTop = locC[1]
+            }
             val cx = locA[0] + hotseat.width / 2f
             val tx = cx - width / 2f - locB[0] - left
             val ty = dockTop - gapPx - pillHeight - locB[1] - top
@@ -157,7 +165,8 @@ internal object HomeSearchPill {
                 activity.resources.configuration.layoutDirection == LAYOUT_DIRECTION_LTR &&
                 !HomeEditBar.isShown() &&
                 classOrNull("com.android.launcher3.folder.Folder").callStatic("getOpen", activity) == null
-            gapPx = Settings.System.getInt(cr, GAP_SETTING, 14).coerceIn(0, 120) * d
+            val g = Settings.System.getInt(cr, GAP_SETTING, -1) // -1 = auto (scales with the pill)
+            gapPx = if (g < 0) pillHeight * 0.28f else g.coerceIn(0, 120) * d
         }
 
         private fun applyAlpha() {
