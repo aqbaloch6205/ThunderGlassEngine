@@ -60,9 +60,9 @@ internal object HomeSearchPill {
     class PillView(private val activity: Activity, private val hotseat: View) : View(activity) {
         private val d = resources.displayMetrics.density
         private fun sp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
-        // Size follows the screen: 36dp on a ~392dp-wide phone, scaled 0.85x..1.25x on narrower / wider screens (tablets, foldables).
+        // Size follows the screen: 34dp on a ~392dp-wide phone, scaled 0.85x..1.25x on narrower / wider screens (tablets, foldables).
         private val k = (resources.configuration.screenWidthDp / 392f).coerceIn(0.85f, 1.25f)
-        val pillHeight = (36f * k * d).toInt()
+        val pillHeight = (34f * k * d).toInt()
         private val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.argb(if (night) 110 else 96, 24, 22, 38) }
         private val sheen = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -92,7 +92,7 @@ internal object HomeSearchPill {
         private var downY = 0f
         private var cancelled = false
         private var slowAt = 0L
-        private var gapPx = 10f * d
+        private var gapSet = -1f        // px; < 0 = auto
         private var allowed = true
         private val locA = IntArray(2)
         private val locB = IntArray(2)
@@ -143,15 +143,22 @@ internal object HomeSearchPill {
                     if (locC[1] < dockTop) dockTop = locC[1]
                 }
             }
-            // the page-indicator dots sit between the pages and the dock: stay above them too
+            // the page-indicator dots sit between the pages and the dock: hug them from above. The indicator VIEW has padding above
+            // the dots, so anchor on the dots themselves (view centre - half a dot) and not on the view's top edge.
+            var autoGap = pillHeight * 0.30f
             val ind = (activity.call("getWorkspace") as? View)?.call("getPageIndicator") as? View
             if (ind != null && ind.isShown && ind.height > 0 && ind.alpha > 0.05f) {
                 ind.getLocationOnScreen(locC)
-                if (locC[1] < dockTop && locC[1] > dockTop - 6 * pillHeight) dockTop = locC[1]
+                val dotsTop = locC[1] + ind.height / 2f - 3.5f * d
+                if (dotsTop < dockTop && dotsTop > dockTop - 6 * pillHeight) {
+                    dockTop = dotsTop.toInt()
+                    autoGap = pillHeight * 0.22f
+                }
             }
+            val gap = if (gapSet >= 0f) gapSet else autoGap
             val cx = locA[0] + hotseat.width / 2f
             val tx = cx - width / 2f - locB[0] - left
-            val ty = dockTop - gapPx - pillHeight - locB[1] - top
+            val ty = dockTop - gap - pillHeight - locB[1] - top
             if (translationX != tx) translationX = tx
             if (translationY != ty) translationY = ty
             val m = hotseat.animationMatrix // the -1 page slides the dock: the pill goes with it
@@ -166,7 +173,7 @@ internal object HomeSearchPill {
                 !HomeEditBar.isShown() &&
                 classOrNull("com.android.launcher3.folder.Folder").callStatic("getOpen", activity) == null
             val g = Settings.System.getInt(cr, GAP_SETTING, -1) // -1 = auto (scales with the pill)
-            gapPx = if (g < 0) pillHeight * 0.28f else g.coerceIn(0, 120) * d
+            gapSet = if (g < 0) -1f else g.coerceIn(0, 120) * d
         }
 
         private fun applyAlpha() {
