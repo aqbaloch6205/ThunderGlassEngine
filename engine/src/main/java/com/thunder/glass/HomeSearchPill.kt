@@ -94,6 +94,7 @@ internal object HomeSearchPill {
         private var allowed = true
         private val locA = IntArray(2)
         private val locB = IntArray(2)
+        private val locC = IntArray(2)
 
         private val pre = ViewTreeObserver.OnPreDrawListener {
             Guard.run(TAG, Unit) { tick() }
@@ -125,9 +126,25 @@ internal object HomeSearchPill {
                 slowChecks()
             }
             val parentView = parent as? View ?: return
+            if (hotseat.width <= 0 || width <= 0) return
             hotseat.getLocationOnScreen(locA)
             parentView.getLocationOnScreen(locB)
-            val ty = locA[1] - gapPx - pillHeight - locB[1]
+            // Position the pill ourselves, relative to wherever the DragLayer actually laid it out (left/top), so launcher
+            // insets / lost gravity in its LayoutParams can never push it off-centre or down onto the dock.
+            // X: centre of the dock.  Y: just above the dock's top edge (dock top = hotseat top, or its topmost visible child if higher).
+            var dockTop = locA[1]
+            val hs = hotseat as? ViewGroup
+            if (hs != null) for (i in 0 until hs.childCount) {
+                val c = hs.getChildAt(i)
+                if (c.visibility == VISIBLE && c.height > 0) {
+                    c.getLocationOnScreen(locC)
+                    if (locC[1] < dockTop) dockTop = locC[1]
+                }
+            }
+            val cx = locA[0] + hotseat.width / 2f
+            val tx = cx - width / 2f - locB[0] - left
+            val ty = dockTop - gapPx - pillHeight - locB[1] - top
+            if (translationX != tx) translationX = tx
             if (translationY != ty) translationY = ty
             val m = hotseat.animationMatrix // the -1 page slides the dock: the pill goes with it
             if (animationMatrix != m) animationMatrix = m
