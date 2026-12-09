@@ -16,9 +16,16 @@ import android.os.Parcel
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.Window
 import com.thunder.glass.internal.Guard
 import com.thunder.glass.internal.GlassLog
 import com.thunder.glass.internal.call
+import com.thunder.glass.internal.callStatic
+import com.thunder.glass.internal.classOrNull
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
 import java.util.WeakHashMap
 import java.lang.reflect.Proxy
 
@@ -43,9 +50,13 @@ internal object SmartPage {
     private const val CLOSE = 4
     private const val RECORD = 5
     private const val PREPARE = 7
+    private const val OPEN_SEARCH = 8
+    private const val CLOSE_SEARCH = 9
+    private const val SEARCH_SETTING = "thunder_glass_smart_search" // default 1, 0 = the home Search pill keeps its stock action
     private const val CB_PROGRESS = 1
     private const val CB_OPENED = 2
     private const val CB_CLOSED = 3
+    private const val CB_SEARCH = 4
     private const val PROXY_CLS = "com.android.systemui.plugins.shared.LauncherOverlayManager\$LauncherOverlayTouchProxy"
     private const val CALLBACKS_CLS = "com.android.systemui.plugins.shared.LauncherOverlayManager\$LauncherOverlayCallbacks"
     private const val PENDING_FILE = "thunder_glass_smart"
@@ -66,10 +77,20 @@ internal object SmartPage {
     private var lastTime = 0L
     private var velocity = 0f // fraction of the width per millisecond
 
+    // home Search pill -> the smart page's search, opened over the home screen
+    @Volatile private var searchOpen = false
+    private var qsbView: View? = null
+    private var qsbAlpha = 1f
+    private var tapCand = false
+    private var tapX = 0f
+    private var tapY = 0f
+    private var tapT = 0L
+
     fun isShowing(): Boolean = showing
 
     fun dismissCurrent(animated: Boolean) {
         if (showing) send(CLOSE, true) { it.writeInt(if (animated) 1 else 0) }
+        if (searchOpen) send(CLOSE_SEARCH, true) { it.writeInt(if (animated) 1 else 0) }
     }
 
     // ------------------------------------------------------------------ binder
@@ -138,7 +159,7 @@ internal object SmartPage {
     /** the page tells us how far it is open (the home screen follows) and when it is gone */
     private val callback = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code < CB_PROGRESS || code > CB_CLOSED) return super.onTransact(code, data, reply, flags)
+            if (code < CB_PROGRESS || code > CB_SEARCH) return super.onTransact(code, data, reply, flags)
             data.enforceInterface(CB_DESC)
             when (code) {
                 CB_PROGRESS -> {
@@ -148,6 +169,7 @@ internal object SmartPage {
                 }
                 CB_OPENED -> {}
                 CB_CLOSED -> main.post { resetHome() }
+                CB_SEARCH -> { val st = data.readInt(); main.post { onSearchState(st) } }
             }
             return true
         }
@@ -178,6 +200,7 @@ internal object SmartPage {
         showing = false
         dragging = false
         move(0f)
+        if (searchOpen && remote == null) onSearchState(2) // the page app died: never leave the pill hidden
     }
 
     // ------------------------------------------------------------------ install
@@ -190,6 +213,7 @@ internal object SmartPage {
         if (installed.put(activity, true) != null) return
         host = activity
         attached = false
+        hookTouches(activity)
         ensureBound(activity)
         if (remote != null) main.post { Guard.run(TAG, Unit) { attach() } }
         activity.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
@@ -198,15 +222,17 @@ internal object SmartPage {
             override fun onActivityResumed(a: Activity) {
                 if (a !== activity) return
                 ensureBound(activity)
+                hookTouches(activity)
                 Guard.run(TAG, Unit) { attach() }
                 send(PREPARE, true)
             }
-            override fun onActivityPaused(a: Activity) { if (a === activity) closeNow() }
-            override fun onActivityStopped(a: Activity) { if (a === activity) closeNow() }
+            override fun onActivityPaused(a: Activity) { if (a === activity) { closeNow(); closeSearchNow() } }
+            override fun onActivityStopped(a: Activity) { if (a === activity) { closeNow(); closeSearchNow() } }
             override fun onActivitySaveInstanceState(a: Activity, s: Bundle) {}
             override fun onActivityDestroyed(a: Activity) {
                 if (a !== activity) return
                 closeNow()
+                closeSearchNow()
                 if (host === activity) { host = null; overlayCallbacks = null; attached = false }
             }
         })
@@ -285,6 +311,126 @@ internal object SmartPage {
                 send(END, true) { it.writeFloat(vx); it.writeInt(0) }
             }
         }
+    }
+
+    // ------------------------------------------------------------------ home Search pill -> smart search over the home screen
+
+    private fun searchEnabled(a: Activity) =
+        a.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_LTR &&
+            android.provider.Settings.System.getInt(a.contentResolver, SEARCH_SETTING, 1) != 0
+
+    /** The launcher's own touch stream goes through here first (Window.Callback). Everything is passed on unchanged. */
+    private class TouchProxy(val orig: Window.Callback, val activity: Activity) : InvocationHandler {
+        override fun invoke(proxy: Any, m: Method, args: Array<out Any?>?): Any? {
+            if (m.name == "dispatchTouchEvent" && args != null && args.size == 1 && args[0] is MotionEvent) {
+                val ev = args[0] as MotionEvent
+                if (Guard.run(TAG, false) { SmartPage.homeTouch(activity, ev) }) {
+                    // a quick tap on the Search pill: the pill gets a CANCEL (no stock search), the smart search opens instead
+                    val c = MotionEvent.obtain(ev)
+                    c.action = MotionEvent.ACTION_CANCEL
+                    try { orig.dispatchTouchEvent(c) } finally { c.recycle() }
+                    Guard.run(TAG, Unit) { SmartPage.openSearchFromHome(activity) }
+                    return true
+                }
+            }
+            try {
+                return if (args == null) m.invoke(orig) else m.invoke(orig, *args)
+            } catch (e: InvocationTargetException) {
+                throw e.targetException
+            }
+        }
+    }
+
+    private fun hookTouches(a: Activity) {
+        val w = a.window ?: return
+        val cb = w.callback ?: return
+        if (Proxy.isProxyClass(cb.javaClass) && Proxy.getInvocationHandler(cb) is TouchProxy) return
+        w.callback = Proxy.newProxyInstance(cb.javaClass.classLoader, arrayOf(Window.Callback::class.java), TouchProxy(cb, a)) as Window.Callback
+    }
+
+    /** The visible Search pill of the home screen (Hotseat.getQsb), only while the home screen is idle and in front. */
+    private fun findQsb(a: Activity): View? {
+        val hs = a.call("getHotseat") as? View ?: return null
+        var q = hs.call("getQsb") as? View
+        if (q == null) {
+            val id = a.resources.getIdentifier("search_container_hotseat", "id", a.packageName)
+            if (id != 0) q = a.findViewById(id)
+        }
+        q ?: return null
+        if (!q.isShown || q.width <= 0 || q.height <= 0 || q.alpha < 0.9f || hs.alpha < 0.9f) return null
+        if (!a.hasWindowFocus()) return null
+        if (classOrNull("com.android.launcher3.folder.Folder").callStatic("getOpen", a) != null) return null // a folder is open
+        return q
+    }
+
+    /** True = this gesture was a quick tap on the Search pill and it is ours (the pill itself is told CANCEL). */
+    internal fun homeTouch(a: Activity, ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                tapCand = false
+                if (a !== host || showing || searchOpen || remote == null || !searchEnabled(a)) return false
+                if (HomeEditBar.isShown() || TransitionPicker.isShowing() || AppAnimPicker.isShowing()) return false
+                val q = findQsb(a) ?: return false
+                val loc = IntArray(2)
+                q.getLocationOnScreen(loc)
+                if (ev.rawX < loc[0] || ev.rawX > loc[0] + q.width || ev.rawY < loc[1] || ev.rawY > loc[1] + q.height) return false
+                tapCand = true
+                tapX = ev.rawX
+                tapY = ev.rawY
+                tapT = ev.eventTime
+            }
+            MotionEvent.ACTION_MOVE -> if (tapCand) {
+                val slop = ViewConfiguration.get(a).scaledTouchSlop
+                if (Math.abs(ev.rawX - tapX) > slop || Math.abs(ev.rawY - tapY) > slop) tapCand = false
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tapCand = false
+            MotionEvent.ACTION_UP -> if (tapCand) {
+                tapCand = false
+                return ev.eventTime - tapT <= ViewConfiguration.getLongPressTimeout()
+            }
+        }
+        return false
+    }
+
+    internal fun openSearchFromHome(a: Activity) {
+        val q = findQsb(a) ?: return
+        val loc = IntArray(2)
+        q.getLocationOnScreen(loc)
+        val ok = send(OPEN_SEARCH, true) {
+            it.writeStrongBinder(callback)
+            it.writeInt(loc[0] + q.width / 2)
+            it.writeInt(loc[1])
+            it.writeInt(q.width)
+            it.writeInt(q.height)
+        }
+        if (ok < 0) return
+        searchOpen = true
+        qsbView = q
+        qsbAlpha = q.alpha
+        // the real pill melts away under the window that grows out of it
+        q.animate().cancel()
+        q.animate().alpha(0f).setStartDelay(60).setDuration(120).start()
+        GlassLog.d("smart page: search opened from the home pill")
+    }
+
+    /** 0 = the search field is shrinking back into the pill (pill returns), 2 = its window is gone. */
+    private fun onSearchState(state: Int) {
+        val q = qsbView
+        if (state == 0) {
+            q?.animate()?.alpha(qsbAlpha)?.setStartDelay(120)?.setDuration(160)?.start()
+        } else if (state == 2) {
+            searchOpen = false
+            qsbView = null
+            q?.animate()?.cancel()
+            q?.alpha = qsbAlpha
+        }
+    }
+
+    /** Launcher paused / stopped / destroyed: the search goes at once and the pill is back. */
+    private fun closeSearchNow() {
+        if (!searchOpen) return
+        send(CLOSE_SEARCH, true) { it.writeInt(0) }
+        onSearchState(2)
     }
 
     // ------------------------------------------------------------------ recent apps (opened from the home screen)
