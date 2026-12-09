@@ -45,10 +45,13 @@ internal object SmartPage {
     private const val PREPARE = 7
     private const val OPEN_SEARCH = 8
     private const val CLOSE_SEARCH = 9
+    private const val OPEN_PICKER = 10
+    private const val CLOSE_PICKER = 11
     private const val CB_PROGRESS = 1
     private const val CB_OPENED = 2
     private const val CB_CLOSED = 3
     private const val CB_SEARCH = 4
+    private const val CB_PICKER = 5
     private const val PROXY_CLS = "com.android.systemui.plugins.shared.LauncherOverlayManager\$LauncherOverlayTouchProxy"
     private const val CALLBACKS_CLS = "com.android.systemui.plugins.shared.LauncherOverlayManager\$LauncherOverlayCallbacks"
     private const val PENDING_FILE = "thunder_glass_smart"
@@ -73,11 +76,15 @@ internal object SmartPage {
     @Volatile private var searchOpen = false
     private var searchPill: HomeSearchPill.PillView? = null
 
+    // home edit bar "Widgets" -> the page app's widget picker over the home screen
+    @Volatile private var pickerOpen = false
+
     fun isShowing(): Boolean = showing
 
     fun dismissCurrent(animated: Boolean) {
         if (showing) send(CLOSE, true) { it.writeInt(if (animated) 1 else 0) }
         if (searchOpen) send(CLOSE_SEARCH, true) { it.writeInt(if (animated) 1 else 0) }
+        if (pickerOpen) send(CLOSE_PICKER, true) { it.writeInt(if (animated) 1 else 0) }
     }
 
     // ------------------------------------------------------------------ binder
@@ -146,7 +153,7 @@ internal object SmartPage {
     /** the page tells us how far it is open (the home screen follows) and when it is gone */
     private val callback = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code < CB_PROGRESS || code > CB_SEARCH) return super.onTransact(code, data, reply, flags)
+            if (code < CB_PROGRESS || code > CB_PICKER) return super.onTransact(code, data, reply, flags)
             data.enforceInterface(CB_DESC)
             when (code) {
                 CB_PROGRESS -> {
@@ -157,6 +164,7 @@ internal object SmartPage {
                 CB_OPENED -> {}
                 CB_CLOSED -> main.post { resetHome() }
                 CB_SEARCH -> { val st = data.readInt(); main.post { onSearchState(st) } }
+                CB_PICKER -> { val st = data.readInt(); main.post { if (st == 2) pickerOpen = false } }
             }
             return true
         }
@@ -212,13 +220,14 @@ internal object SmartPage {
                         Guard.run(TAG, Unit) { attach() }
                 send(PREPARE, true)
             }
-            override fun onActivityPaused(a: Activity) { if (a === activity) { closeNow(); closeSearchNow() } }
-            override fun onActivityStopped(a: Activity) { if (a === activity) { closeNow(); closeSearchNow() } }
+            override fun onActivityPaused(a: Activity) { if (a === activity) { closeNow(); closeSearchNow(); closePickerNow() } }
+            override fun onActivityStopped(a: Activity) { if (a === activity) { closeNow(); closeSearchNow(); closePickerNow() } }
             override fun onActivitySaveInstanceState(a: Activity, s: Bundle) {}
             override fun onActivityDestroyed(a: Activity) {
                 if (a !== activity) return
                 closeNow()
                 closeSearchNow()
+                closePickerNow()
                 if (host === activity) { host = null; overlayCallbacks = null; attached = false }
             }
         })
@@ -343,6 +352,29 @@ internal object SmartPage {
         if (!searchOpen) return
         send(CLOSE_SEARCH, true) { it.writeInt(0) }
         onSearchState(2)
+    }
+
+    // ------------------------------------------------------------------ home edit bar Widgets -> smart page picker
+
+    /**
+     * The edit bar's Widgets button: the page app opens its "Add widget" sheet over the home screen. False = not available
+     * (app not installed / not connected yet / page open), so the caller falls back to the stock launcher sheet.
+     */
+    internal fun openPickerFromHome(a: Activity): Boolean {
+        if (showing || searchOpen || pickerOpen) return false
+        if (remote == null) { ensureBound(a); return false }
+        val ok = send(OPEN_PICKER, true) { it.writeStrongBinder(callback) }
+        if (ok < 0) return false
+        pickerOpen = true
+        GlassLog.d("smart page: widget picker opened from the home edit bar")
+        return true
+    }
+
+    /** Launcher paused / stopped / destroyed: the picker goes at once. */
+    private fun closePickerNow() {
+        if (!pickerOpen) return
+        send(CLOSE_PICKER, true) { it.writeInt(0) }
+        pickerOpen = false
     }
 
     // ------------------------------------------------------------------ recent apps (opened from the home screen)

@@ -975,6 +975,15 @@ internal class HomeEditBar private constructor(
      * Every step is logged with the tag ThunderGlass ("home edit bar: ...") to see what this build really has.
      */
     private fun openWidgets(): Boolean {
+        // the Thunder Smart Page app's picker (Thunder widgets + Android widgets) over home; the stock sheet is the fallback
+        try {
+            if (SmartPage.openPickerFromHome(activity)) {
+                GlassLog.i("home edit bar: widgets opened through the smart page picker")
+                return true
+            }
+        } catch (t: Throwable) {
+            GlassLog.i("home edit bar: smart page picker failed: $t")
+        }
         val names = LinkedHashSet<String>()
         names.addAll(WIDGET_SHEETS)
         names.addAll(scanWidgetSheets())
