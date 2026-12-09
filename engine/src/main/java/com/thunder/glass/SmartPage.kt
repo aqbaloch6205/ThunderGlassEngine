@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
+import android.os.UserHandle
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
@@ -52,6 +53,7 @@ internal object SmartPage {
     private const val CB_CLOSED = 3
     private const val CB_SEARCH = 4
     private const val CB_PICKER = 5
+    private const val CB_PICKER_ADD = 6
     private const val PROXY_CLS = "com.android.systemui.plugins.shared.LauncherOverlayManager\$LauncherOverlayTouchProxy"
     private const val CALLBACKS_CLS = "com.android.systemui.plugins.shared.LauncherOverlayManager\$LauncherOverlayCallbacks"
     private const val PENDING_FILE = "thunder_glass_smart"
@@ -153,7 +155,7 @@ internal object SmartPage {
     /** the page tells us how far it is open (the home screen follows) and when it is gone */
     private val callback = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code < CB_PROGRESS || code > CB_PICKER) return super.onTransact(code, data, reply, flags)
+            if (code < CB_PROGRESS || code > CB_PICKER_ADD) return super.onTransact(code, data, reply, flags)
             data.enforceInterface(CB_DESC)
             when (code) {
                 CB_PROGRESS -> {
@@ -165,6 +167,13 @@ internal object SmartPage {
                 CB_CLOSED -> main.post { resetHome() }
                 CB_SEARCH -> { val st = data.readInt(); main.post { onSearchState(st) } }
                 CB_PICKER -> { val st = data.readInt(); main.post { if (st == 2) pickerOpen = false } }
+                CB_PICKER_ADD -> {
+                    // an Android widget chosen in the picker: it goes onto the home screen through the launcher's own add flow
+                    val provider = ComponentName.unflattenFromString(data.readString() ?: "")
+                    @Suppress("DEPRECATION")
+                    val user = if (data.readInt() != 0) data.readParcelable<UserHandle>(null) else null
+                    if (provider != null) main.post { host?.let { a -> Guard.run(TAG, Unit) { HomeWidgets.add(a, provider, user) } } }
+                }
             }
             return true
         }
