@@ -30,6 +30,11 @@ internal object ThunderHomeCards {
         var h = 0
         var started = false
         var live = false
+        var held = false // finger resting on it (long press): the picture is shown so the launcher drags a normal view
+        var shown = false
+        var downX = 0f
+        var downY = 0f
+        var hold: Runnable? = null
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -60,6 +65,11 @@ internal object ThunderHomeCards {
         if (watched.put(a, true) != null) return
         val ws = a.call("getWorkspace") as? View ?: return
         ws.viewTreeObserver.addOnGlobalLayoutListener { requestScan(a) }
+        // every drawn frame: a surface does not follow the page's transform / alpha, so it is only shown on a page at rest
+        ws.viewTreeObserver.addOnPreDrawListener {
+            try { for ((hv, c) in cards) if (c.live) apply(ws, hv as ViewGroup, c) } catch (t: Throwable) { GlassLog.e("$TAG: update failed", t) }
+            true
+        }
         requestScan(a)
     }
 
@@ -93,7 +103,7 @@ internal object ThunderHomeCards {
         collect(ws, found, 0)
         for (hv in found) {
             val c = cards[hv]
-            if (c == null) create(a, hv) else if (c.live) hideOthers(hv, c.surface)
+            if (c == null) create(a, hv) else if (c.live) apply(ws, hv, c)
         }
         refreshExcluded()
     }
@@ -113,6 +123,8 @@ internal object ThunderHomeCards {
         if (id <= 0) return
         val sv = SurfaceView(a)
         sv.setZOrderMediaOverlay(true)
+        // Android 14+: hiding the view keeps the surface, so it does not get rebuilt after every swipe
+        if (android.os.Build.VERSION.SDK_INT >= 34) sv.call("setSurfaceLifecycle", 2)
         sv.holder.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
         sv.holder.addCallback(object : android.view.SurfaceHolder.Callback {
             override fun surfaceCreated(holder: android.view.SurfaceHolder) { refreshExcluded() }
@@ -121,6 +133,7 @@ internal object ThunderHomeCards {
         })
         val c = Card(id, sv)
         cards[hv] = c
+        touches(c)
         hv.addView(sv, FrameLayout.LayoutParams(-1, -1))
         sv.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ -> onSize(a, c, r - l, b - t) }
         sv.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -152,7 +165,7 @@ internal object ThunderHomeCards {
                     c.surface.setChildSurfacePackage(pkg)
                     c.live = true
                     refreshExcluded()
-                    (c.surface.parent as? ViewGroup)?.let { hideOthers(it, c.surface) }
+                    c.surface.invalidate() // the next frame swaps the picture for the card
                 } catch (t: Throwable) {
                     GlassLog.e("$TAG: surface package failed", t)
                 }
@@ -160,12 +173,56 @@ internal object ThunderHomeCards {
         }.start()
     }
 
-    /** The live card replaces the picture: the widget's own content stays but is not drawn. */
-    private fun hideOthers(hv: ViewGroup, keep: View) {
+    /** The surface is behind the launcher window, so the card never gets touches itself: taps are passed on to the page app.
+     *  Long press and page swipes stay with the launcher (it cancels this view's gesture). */
+    private fun touches(c: Card) {
+        val sv = c.surface
+        sv.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    c.downX = e.x
+                    c.downY = e.y
+                    c.hold?.let { main.removeCallbacks(it) }
+                    val r = Runnable { c.held = true; sv.rootView.invalidate() }
+                    c.hold = r
+                    main.postDelayed(r, (android.view.ViewConfiguration.getLongPressTimeout() * 0.6f).toLong())
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    c.hold?.let { main.removeCallbacks(it) }
+                    if (c.held) main.postDelayed({ c.held = false; sv.rootView.invalidate() }, 1200L)
+                }
+            }
+            false
+        }
+        sv.setOnClickListener { if (c.live) SmartPage.tapCard(c.widgetId, c.downX, c.downY) }
+    }
+
+    /** Live card only while its page is the one at rest and the home screen is not scaled / faded; otherwise the picture. */
+    private fun apply(ws: View, hv: ViewGroup, c: Card) {
+        var page: View = hv
+        while (page.parent !== ws) page = page.parent as? View ?: return
+        val off = (page.left + page.width / 2f) - (ws.scrollX + ws.width / 2f)
+        val show = !c.held && !menuOpen(ws) && kotlin.math.abs(off) < 2f && ws.isShown && ws.alpha > 0.99f && kotlin.math.abs(ws.scaleX - 1f) < 0.005f
+        val want = if (show) View.VISIBLE else View.INVISIBLE
+        if (c.surface.visibility != want) c.surface.visibility = want
+        val picture = if (show) View.INVISIBLE else View.VISIBLE
         for (i in 0 until hv.childCount) {
             val v = hv.getChildAt(i)
-            if (v !== keep && v.visibility == View.VISIBLE) v.visibility = View.INVISIBLE
+            if (v !== c.surface && v.visibility != picture) v.visibility = picture
         }
+        if (c.shown != show) { c.shown = show; refreshExcluded() }
+    }
+
+    /** The widget's long press menu or resize frame is up (both are added to the drag layer, the workspace's parent). */
+    private fun menuOpen(ws: View): Boolean {
+        val layer = ws.parent as? ViewGroup ?: return false
+        for (i in 0 until layer.childCount) {
+            val v = layer.getChildAt(i)
+            if (v.visibility != View.VISIBLE) continue
+            val n = v.javaClass.name
+            if (n.contains("ResizeFrame") || n.contains("PopupContainer")) return true
+        }
+        return false
     }
 
     private fun drop(hv: ViewGroup?, c: Card) {

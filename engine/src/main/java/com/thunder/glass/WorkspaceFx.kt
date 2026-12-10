@@ -155,7 +155,7 @@ internal object WorkspaceFx {
                 // and one side is completely gone before the other one shows
                 p.tx = -o * w
                 p.rotY = -oc * 180f
-                p.a = 1f - smooth(0.40f, 0.52f, t)
+                p.a = 1f - smooth(0.40f, 0.50f, t)
             }
             FAN, SWING -> {
                 // pages ride on a big wheel. Fan: the wheel is below (like a hand of cards), Swing: it is above (the pages
@@ -177,7 +177,7 @@ internal object WorkspaceFx {
                 p.tx = -o * w
                 val sc = if (o < 0f) 1f + 0.22f * s else 1f - 0.22f * s
                 p.sx = sc; p.sy = sc
-                p.a = 1f - smooth(0.40f, 0.52f, t)
+                p.a = 1f - smooth(0.40f, 0.50f, t)
             }
             DOOR -> {
                 // every page is hinged on its OUTER edge: it opens like a door as it leaves and closes as it arrives,
@@ -200,7 +200,7 @@ internal object WorkspaceFx {
                 p.rotZ = -oc * 140f
                 val sc = 1f - 0.55f * s
                 p.sx = sc; p.sy = sc
-                p.a = 1f - smooth(0.40f, 0.52f, t)
+                p.a = 1f - smooth(0.40f, 0.50f, t)
             }
             ELEVATOR -> {
                 // pages ride a lift: the one you leave drops away, the next one comes down from above (swipe back = reverse)
@@ -209,7 +209,7 @@ internal object WorkspaceFx {
                 p.ty = -o * h * 0.9f
                 val sc = 1f - 0.12f * s
                 p.sx = sc; p.sy = sc
-                p.a = 1f - smooth(0.40f, 0.52f, t)
+                p.a = 1f - smooth(0.40f, 0.50f, t)
             }
             CASCADE -> {
                 // the page itself slides as usual, its icons follow in a wave (see [kid])
@@ -232,7 +232,7 @@ internal object WorkspaceFx {
                 p.rotZ = -oc * 8f
                 val sc = 1f - 0.65f * s
                 p.sx = sc; p.sy = sc
-                p.a = 1f - smooth(0.40f, 0.52f, t)
+                p.a = 1f - smooth(0.40f, 0.50f, t)
             }
             TOPPLE -> {
                 // every page is hinged on its bottom OUTER corner and leans away from the middle one like a domino;
@@ -261,7 +261,7 @@ internal object WorkspaceFx {
                 // airport board: the page flaps over on a horizontal axis. One side is completely gone before the other shows.
                 p.tx = -o * w
                 p.rotX = oc * 180f
-                p.a = 1f - smooth(0.40f, 0.52f, t)
+                p.a = 1f - smooth(0.40f, 0.50f, t)
             }
         }
     }

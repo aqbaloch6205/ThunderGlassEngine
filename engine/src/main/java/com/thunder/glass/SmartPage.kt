@@ -51,6 +51,7 @@ internal object SmartPage {
     private const val ATTACH_CARD = 12
     private const val RESIZE_CARD = 13
     private const val RELEASE_CARD = 14
+    private const val TAP_CARD = 15
     private const val CB_PROGRESS = 1
     private const val CB_OPENED = 2
     private const val CB_CLOSED = 3
@@ -115,6 +116,10 @@ internal object SmartPage {
 
     internal fun resizeCard(widgetId: Int, w: Int, h: Int) {
         send(RESIZE_CARD, true) { it.writeInt(widgetId); it.writeInt(w); it.writeInt(h) }
+    }
+
+    internal fun tapCard(widgetId: Int, x: Float, y: Float) {
+        send(TAP_CARD, true) { it.writeInt(widgetId); it.writeFloat(x); it.writeFloat(y) }
     }
 
     internal fun releaseCard(widgetId: Int) {
