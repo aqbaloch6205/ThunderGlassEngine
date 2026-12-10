@@ -139,8 +139,11 @@ internal object ThunderHomeCards {
         sv.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {}
             override fun onViewDetachedFromWindow(v: View) {
+                // never remove the view from inside its own detach: the view is still in the parent then, removeView detaches it
+                // again, which calls this again, thousands deep (this hung the launcher)
+                v.removeOnAttachStateChangeListener(this)
                 if (cards[hv] === c) { cards.remove(hv); SmartPage.releaseCard(c.widgetId) }
-                try { hv.removeView(sv) } catch (_: Throwable) { }
+                main.post { if (sv.parent === hv) hv.removeView(sv) }
             }
         })
         GlassLog.i("$TAG: live card for widget $id")
