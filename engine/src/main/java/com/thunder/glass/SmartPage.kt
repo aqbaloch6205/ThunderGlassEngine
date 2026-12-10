@@ -48,6 +48,9 @@ internal object SmartPage {
     private const val CLOSE_SEARCH = 9
     private const val OPEN_PICKER = 10
     private const val CLOSE_PICKER = 11
+    private const val ATTACH_CARD = 12
+    private const val RESIZE_CARD = 13
+    private const val RELEASE_CARD = 14
     private const val CB_PROGRESS = 1
     private const val CB_OPENED = 2
     private const val CB_CLOSED = 3
@@ -82,6 +85,41 @@ internal object SmartPage {
     @Volatile private var pickerOpen = false
 
     fun isShowing(): Boolean = showing
+
+    fun isConnected(): Boolean = remote != null
+
+    /** Thunder widget on home: the page app draws its card into the surface of [token]. Blocks until it is built: not on the UI thread. */
+    internal fun attachCard(widgetId: Int, token: IBinder, displayId: Int, w: Int, h: Int): android.view.SurfaceControlViewHost.SurfacePackage? {
+        val r = remote ?: return null
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(DESC)
+            data.writeInt(widgetId)
+            data.writeStrongBinder(token)
+            data.writeInt(displayId)
+            data.writeInt(w)
+            data.writeInt(h)
+            r.transact(ATTACH_CARD, data, reply, 0)
+            reply.readException()
+            if (reply.readInt() == 0) null
+            else reply.readParcelable<android.view.SurfaceControlViewHost.SurfacePackage>(android.view.SurfaceControlViewHost.SurfacePackage::class.java.classLoader)
+        } catch (t: Throwable) {
+            GlassLog.d("smart page: attach card failed: $t")
+            null
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    internal fun resizeCard(widgetId: Int, w: Int, h: Int) {
+        send(RESIZE_CARD, true) { it.writeInt(widgetId); it.writeInt(w); it.writeInt(h) }
+    }
+
+    internal fun releaseCard(widgetId: Int) {
+        send(RELEASE_CARD, true) { it.writeInt(widgetId) }
+    }
 
     fun dismissCurrent(animated: Boolean) {
         if (showing) send(CLOSE, true) { it.writeInt(if (animated) 1 else 0) }
@@ -121,7 +159,7 @@ internal object SmartPage {
             } catch (_: Throwable) {
             }
             flushPending()
-            main.post { Guard.run(TAG, Unit) { attach() }; send(PREPARE, true) }
+            main.post { Guard.run(TAG, Unit) { attach() }; send(PREPARE, true); Guard.run(TAG, Unit) { ThunderHomeCards.reset() } }
             GlassLog.d("smart page: connected")
         }
 
@@ -221,6 +259,7 @@ internal object SmartPage {
         host = activity
         attached = false
         Guard.run(TAG, Unit) { HomeSearchPill.install(activity) }
+        Guard.run(TAG, Unit) { ThunderHomeCards.install(activity) }
         ensureBound(activity)
         if (remote != null) main.post { Guard.run(TAG, Unit) { attach() } }
         activity.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
