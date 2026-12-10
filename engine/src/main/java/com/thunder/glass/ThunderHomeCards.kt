@@ -37,6 +37,24 @@ internal object ThunderHomeCards {
     private val watched = WeakHashMap<Activity, Boolean>()
     private var scheduled = false
 
+    /** The live surfaces' layers: the glass backdrop capture leaves them out (a surface fed by another process inside a capture that runs
+     *  every frame is what stalled the launcher). Read on the capture thread. */
+    private val excluded = java.util.concurrent.CopyOnWriteArrayList<android.view.SurfaceControl>()
+
+    fun collectExcluded(out: MutableCollection<android.view.SurfaceControl>) {
+        for (sc in excluded) if (sc.isValid) out.add(sc)
+    }
+
+    private fun refreshExcluded() {
+        val now = ArrayList<android.view.SurfaceControl>()
+        for (c in cards.values) {
+            val sc = try { c.surface.surfaceControl } catch (_: Throwable) { null }
+            if (sc != null && sc.isValid) now += sc
+        }
+        excluded.clear()
+        excluded.addAll(now)
+    }
+
     /** Once per launcher activity: looks for our widgets whenever the workspace is laid out. */
     fun install(a: Activity) {
         if (watched.put(a, true) != null) return
@@ -68,6 +86,7 @@ internal object ThunderHomeCards {
             // switched off (or never on): take any surface away so the picture shows
             cards.entries.toList().forEach { (hv, c) -> drop(hv as? ViewGroup, c); SmartPage.releaseCard(c.widgetId) }
             cards.clear()
+            excluded.clear()
             return
         }
         val found = ArrayList<AppWidgetHostView>()
@@ -76,6 +95,7 @@ internal object ThunderHomeCards {
             val c = cards[hv]
             if (c == null) create(a, hv) else if (c.live) hideOthers(hv, c.surface)
         }
+        refreshExcluded()
     }
 
     private fun collect(v: View, out: MutableList<AppWidgetHostView>, depth: Int) {
@@ -94,6 +114,11 @@ internal object ThunderHomeCards {
         val sv = SurfaceView(a)
         sv.setZOrderMediaOverlay(true)
         sv.holder.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+        sv.holder.addCallback(object : android.view.SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: android.view.SurfaceHolder) { refreshExcluded() }
+            override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {}
+            override fun surfaceDestroyed(holder: android.view.SurfaceHolder) { main.post { refreshExcluded() } }
+        })
         val c = Card(id, sv)
         cards[hv] = c
         hv.addView(sv, FrameLayout.LayoutParams(-1, -1))
@@ -126,6 +151,7 @@ internal object ThunderHomeCards {
                 try {
                     c.surface.setChildSurfacePackage(pkg)
                     c.live = true
+                    refreshExcluded()
                     (c.surface.parent as? ViewGroup)?.let { hideOthers(it, c.surface) }
                 } catch (t: Throwable) {
                     GlassLog.e("$TAG: surface package failed", t)

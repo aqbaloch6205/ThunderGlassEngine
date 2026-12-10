@@ -171,6 +171,7 @@ object BackdropCapture {
         // an animating app's layer must never end up behind the glass
         val exclusionGeneration = AppAnimationExclusion.generation
         AppAnimationExclusion.collect(exclude)
+        ThunderHomeCards.collectExcluded(exclude)
 
         val cap = maxFps
         if (cap > 0) refreshRate = if (refreshRate > 0f) minOf(refreshRate, cap.toFloat()) else cap.toFloat()
