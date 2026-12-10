@@ -436,7 +436,7 @@ internal class HomeEditBar private constructor(
 
     // ---- grid layout: uses Launcher3's own grid provider, which also moves the icons into the new grid
 
-    private class Grid(val name: String, val label: String, val current: Boolean)
+    private class Grid(val name: String, val cols: Int, val rows: Int, val current: Boolean)
 
     /** Read straight from the launcher's own res/xml/device_profiles.xml (the grid provider is not always usable). */
     private fun grids(): List<Grid> = try {
@@ -456,7 +456,7 @@ internal class HomeEditBar private constructor(
                 val category = x.getAttributeValue(ns, "deviceCategory")
                 val flags = category?.let { Integer.decode(it.takeIf { t -> t.firstOrNull()?.isDigit() == true } ?: "-1") } ?: -1
                 val phone = if (flags >= 0) flags and 1 != 0 else category == null || category.contains("phone")
-                if (phone) out += Grid(name, "$c x $r", c == cols && r == rows)
+                if (phone) out += Grid(name, c, r, c == cols && r == rows)
             }
         }
         out
@@ -471,14 +471,17 @@ internal class HomeEditBar private constructor(
             toast("Could not read grid layouts")
             return
         }
-        android.app.AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Grid layout")
-            .setSingleChoiceItems(list.map { it.label }.toTypedArray(), list.indexOfFirst { it.current }) { d, i ->
-                d.dismiss()
-                if (!list[i].current) applyGrid(list[i].name)
+        val options = list.map { g ->
+            GridPicker.Option(g.name, "${g.cols} x ${g.rows}", g.current) { canvas, paint, width, height ->
+                val pad = width * 0.1f
+                val w = (width - 2 * pad) / g.cols
+                val h = (height - 2 * pad) / g.rows
+                for (x in 0 until g.cols) for (y in 0 until g.rows) {
+                    canvas.drawCircle(pad + w * (x + 0.5f), pad + h * (y + 0.5f), minOf(w, h) * 0.32f, paint)
+                }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+        if (!GridPicker.show(activity, "Grid layout", 150f, options) { applyGrid(it) }) toast("Not available")
     }
 
     private fun applyGrid(name: String) {
@@ -512,6 +515,64 @@ internal class HomeEditBar private constructor(
         false
     }
 
+    // ---- icon shape: ThemeManager listens to PREF_ICON_SHAPE and redraws the icons itself
+
+    private fun showShapePicker() {
+        try {
+            val idp = idp()
+            val prefs = idp.javaClass.getMethod("getLauncherPrefs").invoke(idp)!!
+            val item = loadClass("com.android.launcher3.graphics.ThemeManager")!!
+                .getDeclaredField("PREF_ICON_SHAPE").apply { isAccessible = true }.get(null)!!
+            fun method(name: String, count: Int) = prefs.javaClass.methods.first {
+                it.name == name && it.parameterTypes.size == count && it.parameterTypes[0].isInstance(item)
+            }
+            val current = method("get", 1).invoke(prefs, item) as? String ?: ""
+            val provider = loadClass("com.android.launcher3.shapes.ShapesProvider")!!
+            val shapes = provider.getMethod("getIconShapes").invoke(provider.getField("INSTANCE").get(null)) as Array<*>
+            val options = ArrayList<GridPicker.Option>()
+            options += shapeOption("", "Default", current == "", null)
+            for (shape in shapes.filterNotNull()) {
+                val key = shape.call("getKey") as String
+                val title = try {
+                    activity.getString(shape.call("getTitleId") as Int)
+                } catch (_: Throwable) {
+                    key.replace('_', ' ')
+                }
+                options += shapeOption(key, title, key == current, shape.call("getPathString") as? String)
+            }
+            GridPicker.show(activity, "Icon shape", 92f, options) { key ->
+                dismiss(false)
+                try {
+                    method("put", 2).invoke(prefs, item, key)
+                } catch (t: Throwable) {
+                    GlassLog.i("home edit bar: icon shape change failed ($t)")
+                    toast("Could not change icon shape")
+                }
+            }
+        } catch (t: Throwable) {
+            GlassLog.i("home edit bar: icon shapes failed ($t)")
+            toast("Not available")
+        }
+    }
+
+    /** Preview of one shape; the path data is drawn on a 100 x 100 field, a circle stands in when there is none. */
+    private fun shapeOption(key: String, label: String, current: Boolean, data: String?): GridPicker.Option {
+        val path = try {
+            data?.let {
+                Class.forName("android.util.PathParser").getMethod("createPathFromPathData", String::class.java)
+                    .invoke(null, it) as? android.graphics.Path
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        return GridPicker.Option(key, label, current) { canvas, paint, width, height ->
+            val size = minOf(width, height) * 0.62f
+            canvas.translate((width - size) / 2f, (height - size) / 2f)
+            canvas.scale(size / 100f, size / 100f)
+            if (path != null) canvas.drawPath(path, paint) else canvas.drawCircle(50f, 50f, 50f, paint)
+        }
+    }
+
     private fun items(): List<Item> = listOf(
         Item(KIND_PAGES, "Pages"),
         Item(KIND_TRANSITION, "Transition"),
@@ -519,6 +580,7 @@ internal class HomeEditBar private constructor(
         Item(KIND_WALLPAPER, launcherString("styles_wallpaper_button_text", "Wallpaper & style")),
         Item(KIND_WIDGETS, launcherString("widget_button_text", "Widgets")),
         Item(KIND_GRID, "Grid layout"),
+        Item(KIND_SHAPE, "Icon shape"),
         Item(KIND_SETTINGS, launcherString("settings_button_text", "Home settings"))
     )
 
@@ -894,6 +956,7 @@ internal class HomeEditBar private constructor(
 
     /** Closes the bar. [animated] false = instant (used when the activity pauses). */
     fun dismiss(animated: Boolean) {
+        GridPicker.dismiss()
         if (closing) {
             if (!animated) finish()
             return
@@ -1031,6 +1094,7 @@ internal class HomeEditBar private constructor(
         when (kind) {
             KIND_PAGES -> { showPages(); return }
             KIND_GRID -> { showGridPicker(); return }
+            KIND_SHAPE -> { showShapePicker(); return }
             KIND_TRANSITION -> {
                 if (!TransitionPicker.show(activity)) Toast.makeText(activity, "Not available", Toast.LENGTH_SHORT).show()
                 return
@@ -1245,7 +1309,7 @@ internal class HomeEditBar private constructor(
     private inner class Watcher(private val base: Window.Callback) : Window.Callback by base {
 
         override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
-            if (event != null && !EditConfirmDialog.isShowing() && !TransitionPicker.isShowing() && !AppAnimPicker.isShowing()) {
+            if (event != null && !EditConfirmDialog.isShowing() && !TransitionPicker.isShowing() && !AppAnimPicker.isShowing() && !GridPicker.isShowing()) {
                 if (Guard.run(TAG, false) { handleBadgeTouch(event) }) return true
                 Guard.run(TAG, Unit) { track(event) }
             }
@@ -1255,7 +1319,8 @@ internal class HomeEditBar private constructor(
         override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
             if (event != null && !closing && event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) {
-                    if (TransitionPicker.isShowing()) TransitionPicker.dismissCurrent(true)
+                    if (GridPicker.isShowing()) GridPicker.dismiss()
+                    else if (TransitionPicker.isShowing()) TransitionPicker.dismissCurrent(true)
                     else if (AppAnimPicker.isShowing()) AppAnimPicker.dismissCurrent(true)
                     else if (EditConfirmDialog.isShowing()) EditConfirmDialog.dismissCurrent(true) else onBack()
                 }
@@ -3185,6 +3250,10 @@ internal class HomeEditBar private constructor(
                     path.lineTo(20.4f, 17.8f)
                     canvas.drawPath(path, stroke)
                 }
+                KIND_SHAPE -> {
+                    rect.set(4f, 4f, 20f, 20f)
+                    canvas.drawRoundRect(rect, 6f, 6f, stroke)
+                }
                 KIND_GRID -> {
                     for (row in 0..2) for (col in 0..2) canvas.drawCircle(5.5f + col * 6.5f, 5.5f + row * 6.5f, 1.9f, fill)
                 }
@@ -3313,6 +3382,7 @@ internal class HomeEditBar private constructor(
         private const val KIND_TRANSITION = 7
         private const val KIND_APPANIM = 8
         private const val KIND_GRID = 9
+        private const val KIND_SHAPE = 10
         private const val VISIBLE_BUTTONS = 5 // buttons visible at once in the bar; more scroll sideways
 
         private val BLUE = Color.rgb(66, 133, 244)
