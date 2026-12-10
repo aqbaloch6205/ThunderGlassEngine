@@ -12,6 +12,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.thunder.glass.internal.GlassLog
 import com.thunder.glass.internal.call
+import com.thunder.glass.internal.field
 import java.util.WeakHashMap
 
 /**
@@ -24,6 +25,8 @@ internal object ThunderHomeCards {
 
     private const val TAG = "ThunderHomeCards"
     private const val PKG = "com.thunder.smartpage"
+    private const val CARD_PROVIDER = "$PKG.HomeWidgetProvider"
+    private const val GLASS_CLOCK = "$PKG.LiquidGlassClockWidget"
 
     private class Card(val widgetId: Int, val surface: SurfaceView) {
         var w = 0
@@ -41,6 +44,10 @@ internal object ThunderHomeCards {
     private val cards = WeakHashMap<View, Card>()
     private val watched = WeakHashMap<Activity, Boolean>()
     private var scheduled = false
+
+    /** Liquid glass clocks on the workspace -> what was last reported to each (x,y,w,h,screen,wallpaper offset). */
+    private val glassClocks = WeakHashMap<AppWidgetHostView, String>()
+    private val reporter = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     /** The live surfaces' layers: the glass backdrop capture leaves them out (a surface fed by another process inside a capture that runs
      *  every frame is what stalled the launcher). Read on the capture thread. */
@@ -68,6 +75,7 @@ internal object ThunderHomeCards {
         // every drawn frame: a surface does not follow the page's transform / alpha, so it is only shown on a page at rest
         ws.viewTreeObserver.addOnPreDrawListener {
             try { for ((hv, c) in cards) if (c.live) apply(ws, hv as ViewGroup, c) } catch (t: Throwable) { GlassLog.e("$TAG: update failed", t) }
+            try { if (glassClocks.isNotEmpty()) reportGlassClocks(a, ws) } catch (t: Throwable) { GlassLog.e("$TAG: glass clock report failed", t) }
             true
         }
         requestScan(a)
@@ -92,6 +100,12 @@ internal object ThunderHomeCards {
 
     private fun scan(a: Activity) {
         val ws = a.call("getWorkspace") as? ViewGroup ?: return
+        val found = ArrayList<AppWidgetHostView>()
+        val clocks = ArrayList<AppWidgetHostView>()
+        collect(ws, found, clocks, 0)
+        glassClocks.keys.retainAll(clocks.toSet())
+        for (hv in clocks) if (!glassClocks.containsKey(hv)) glassClocks[hv] = ""
+        if (clocks.isNotEmpty()) reportGlassClocks(a, ws)
         if (!enabled(a)) {
             // switched off (or never on): take any surface away so the picture shows
             cards.entries.toList().forEach { (hv, c) -> drop(hv as? ViewGroup, c); SmartPage.releaseCard(c.widgetId) }
@@ -99,8 +113,6 @@ internal object ThunderHomeCards {
             excluded.clear()
             return
         }
-        val found = ArrayList<AppWidgetHostView>()
-        collect(ws, found, 0)
         for (hv in found) {
             val c = cards[hv]
             if (c == null) create(a, hv) else if (c.live) apply(ws, hv, c)
@@ -108,13 +120,48 @@ internal object ThunderHomeCards {
         refreshExcluded()
     }
 
-    private fun collect(v: View, out: MutableList<AppWidgetHostView>, depth: Int) {
+    private fun collect(v: View, cardsOut: MutableList<AppWidgetHostView>, clocksOut: MutableList<AppWidgetHostView>, depth: Int) {
         if (depth > 5) return
         if (v is AppWidgetHostView) {
-            if (v.appWidgetInfo?.provider?.packageName == PKG) out += v
+            when (v.appWidgetInfo?.provider?.className) {
+                CARD_PROVIDER -> cardsOut += v
+                GLASS_CLOCK -> clocksOut += v
+            }
             return
         }
-        if (v is ViewGroup) for (i in 0 until v.childCount) collect(v.getChildAt(i), out, depth + 1)
+        if (v is ViewGroup) for (i in 0 until v.childCount) collect(v.getChildAt(i), cardsOut, clocksOut, depth + 1)
+    }
+
+    /**
+     * Tells each liquid glass clock where it sits on the screen and how far the wallpaper is scrolled on its page, so the page app
+     * can bend the right part of the wallpaper. Only for a page at rest, and only when something changed (a binder call then).
+     */
+    private fun reportGlassClocks(a: Activity, ws: View) {
+        if (!ws.isShown || ws.alpha < 0.99f || kotlin.math.abs(ws.scaleX - 1f) > 0.005f) return
+        val root = ws.rootView
+        val loc = IntArray(2)
+        for ((hv, last) in glassClocks.entries.toList()) {
+            if (!hv.isAttachedToWindow || hv.width <= 0) continue
+            var page: View = hv
+            while (page.parent !== ws) page = page.parent as? View ?: break
+            if (page.parent !== ws) continue
+            val off = (page.left + page.width / 2f) - (ws.scrollX + ws.width / 2f)
+            if (kotlin.math.abs(off) >= 2f) continue
+            hv.getLocationOnScreen(loc)
+            val wpX = (ws.field("mWallpaperOffset")?.call("wallpaperOffsetForScroll", ws.scrollX) as? Float) ?: 0.5f
+            val key = "${loc[0]},${loc[1]},${hv.width},${hv.height},${root.width},${root.height},${(wpX * 1000).toInt()}"
+            if (key == last) continue
+            glassClocks[hv] = key
+            val id = hv.appWidgetId
+            val opts = android.os.Bundle().apply {
+                putIntArray("thunder_rect", intArrayOf(loc[0], loc[1], hv.width, hv.height))
+                putIntArray("thunder_screen", intArrayOf(root.width, root.height))
+                putFloat("thunder_wp_x", wpX)
+            }
+            val mgr = android.appwidget.AppWidgetManager.getInstance(a)
+            // merged into the widget's options by the system, which sends the provider onAppWidgetOptionsChanged
+            reporter.execute { try { mgr.updateAppWidgetOptions(id, opts) } catch (t: Throwable) { GlassLog.e("$TAG: options for $id failed", t) } }
+        }
     }
 
     private fun create(a: Activity, hv: AppWidgetHostView) {
