@@ -919,6 +919,7 @@ object GlassEngine {
         HomeEditBar.openOnDefaultPage(workspace)
         HomeEditBar.installReturnToDefault(workspace)
         SmartPage.install(workspace)
+        workspace.post { LauncherDefaults.apply(workspace.context) }
     }
 
     /** Workspace.canRemoveEmptyScreen (smali): false = keep this empty page (only the page being removed is stripped). */

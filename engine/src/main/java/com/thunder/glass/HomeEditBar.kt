@@ -530,7 +530,7 @@ internal class HomeEditBar private constructor(
             val provider = loadClass("com.android.launcher3.shapes.ShapesProvider")!!
             val shapes = provider.getMethod("getIconShapes").invoke(provider.getField("INSTANCE").get(null)) as Array<*>
             val options = ArrayList<GridPicker.Option>()
-            options += shapeOption("", "Default", current == "", null)
+            options += shapeOption("", "System", current == "", null)
             for (shape in shapes.filterNotNull()) {
                 val key = shape.call("getKey") as String
                 val title = try {
