@@ -441,7 +441,7 @@ internal class HomeEditBar private constructor(
     /** Read straight from the launcher's own res/xml/device_profiles.xml (the grid provider is not always usable). */
     private fun grids(): List<Grid> = try {
         val out = ArrayList<Grid>()
-        val inv = activity.call("getDeviceProfile").field("inv")
+        val inv = try { idp() } catch (_: Throwable) { null }
         val cols = inv?.field("numColumns")
         val rows = inv?.field("numRows")
         val ns = "http://schemas.android.com/apk/res-auto"
@@ -486,14 +486,17 @@ internal class HomeEditBar private constructor(
         if (!setGridDirect(name) && !setGridByProvider(name)) toast("Could not change grid")
     }
 
-    /** InvariantDeviceProfile.INSTANCE.get(context).setCurrentGrid(...) */
-    private fun setGridDirect(name: String): Boolean = try {
+    /** InvariantDeviceProfile.INSTANCE.get(context) */
+    private fun idp(): Any {
         val type = loadClass("com.android.launcher3.InvariantDeviceProfile")!!
         val holder = type.getDeclaredField("INSTANCE").apply { isAccessible = true }.get(null)!!
-        val idp = holder.javaClass.methods.first { it.name == "get" && it.parameterTypes.size == 1 }
+        return holder.javaClass.methods.first { it.name == "get" && it.parameterTypes.size == 1 }
             .invoke(holder, activity.applicationContext)!!
-        val set = type.declaredMethods.first { it.name == "setCurrentGrid" }.apply { isAccessible = true }
-        if (set.parameterTypes.size == 2) set.invoke(idp, activity.applicationContext, name) else set.invoke(idp, name)
+    }
+
+    private fun setGridDirect(name: String): Boolean = try {
+        val idp = idp()
+        idp.javaClass.getMethod("setCurrentGrid", String::class.java).invoke(idp, name)
         true
     } catch (t: Throwable) {
         GlassLog.i("home edit bar: setCurrentGrid failed ($t)")
@@ -502,7 +505,7 @@ internal class HomeEditBar private constructor(
 
     private fun setGridByProvider(name: String): Boolean = try {
         val values = android.content.ContentValues().apply { put("name", name) }
-        val uri = Uri.parse("content://${activity.packageName}.grid_control/default_grid")
+        val uri = Uri.parse("content://com.android.launcher3.grid_control/default_grid")
         activity.contentResolver.update(uri, values, null, null) > 0
     } catch (t: Throwable) {
         GlassLog.i("home edit bar: grid provider failed ($t)")
