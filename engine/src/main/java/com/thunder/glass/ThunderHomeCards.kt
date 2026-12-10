@@ -58,8 +58,18 @@ internal object ThunderHomeCards {
         main.postDelayed({ scheduled = false; try { scan(a) } catch (t: Throwable) { GlassLog.e("$TAG: scan failed", t) } }, 60L)
     }
 
+    /** Off by default: with the live surface on, the launcher's render thread looped on new ImageReaders and the launcher hung (ANR). */
+    private fun enabled(a: Activity) =
+        android.provider.Settings.System.getInt(a.contentResolver, "thunder_glass_live_cards", 0) == 1
+
     private fun scan(a: Activity) {
         val ws = a.call("getWorkspace") as? ViewGroup ?: return
+        if (!enabled(a)) {
+            // switched off (or never on): take any surface away so the picture shows
+            cards.entries.toList().forEach { (hv, c) -> drop(hv as? ViewGroup, c); SmartPage.releaseCard(c.widgetId) }
+            cards.clear()
+            return
+        }
         val found = ArrayList<AppWidgetHostView>()
         collect(ws, found, 0)
         for (hv in found) {
