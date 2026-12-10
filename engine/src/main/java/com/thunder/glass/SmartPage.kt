@@ -172,7 +172,10 @@ internal object SmartPage {
                     val provider = ComponentName.unflattenFromString(data.readString() ?: "")
                     @Suppress("DEPRECATION")
                     val user = if (data.readInt() != 0) data.readParcelable<UserHandle>(null) else null
-                    if (provider != null) main.post { host?.let { a -> Guard.run(TAG, Unit) { HomeWidgets.add(a, provider, user) } } }
+                    // Thunder widgets come with their own size in cells (0 = work it out from the provider, like any Android widget)
+                    val sx = if (data.dataAvail() > 0) data.readInt() else 0
+                    val sy = if (data.dataAvail() > 0) data.readInt() else 0
+                    if (provider != null) main.post { host?.let { a -> Guard.run(TAG, Unit) { HomeWidgets.add(a, provider, user, sx, sy) } } }
                 }
             }
             return true

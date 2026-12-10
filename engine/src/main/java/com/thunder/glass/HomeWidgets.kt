@@ -25,16 +25,16 @@ internal object HomeWidgets {
 
     private const val DESKTOP = -100 // LauncherSettings.Favorites.CONTAINER_DESKTOP
 
-    fun add(a: Activity, provider: ComponentName, user: UserHandle?) {
+    fun add(a: Activity, provider: ComponentName, user: UserHandle?, spanX: Int = 0, spanY: Int = 0) {
         try {
-            if (!place(a, provider, user)) toast(a, "Couldn't add this widget to the home screen")
+            if (!place(a, provider, user, spanX, spanY)) toast(a, "Couldn't add this widget to the home screen")
         } catch (t: Throwable) {
             GlassLog.e("home widgets: adding $provider failed", t)
             toast(a, "Couldn't add this widget to the home screen")
         }
     }
 
-    private fun place(a: Activity, provider: ComponentName, user: UserHandle?): Boolean {
+    private fun place(a: Activity, provider: ComponentName, user: UserHandle?, forcedX: Int, forcedY: Int): Boolean {
         val ws = a.call("getWorkspace") as? ViewGroup ?: return false
         val cellType = a.classLoader.loadClass("com.android.launcher3.CellLayout")
         val pages = (0 until ws.childCount).map { ws.getChildAt(it) }.filter { cellType.isInstance(it) }
@@ -47,8 +47,11 @@ internal object HomeWidgets {
         }
         val launcherInfo = launcherInfo(a, info) ?: return false
         val span = spansOf(a, launcherInfo, info, pages[0]) ?: return false
-        val sx = span.first
-        val sy = span.second
+        // a Thunder widget brings its own size: the provider's own minimum size is the same for all of them
+        val cx = (pages[0].call("getCountX") as? Int) ?: span.first
+        val cy = (pages[0].call("getCountY") as? Int) ?: span.second
+        val sx = if (forcedX > 0) forcedX.coerceIn(1, cx) else span.first
+        val sy = if (forcedY > 0) forcedY.coerceIn(1, cy) else span.second
 
         // current page first, then the nearest ones (the page to the right wins a tie)
         val current = (ws.call("getNextPage") as? Int) ?: (ws.call("getCurrentPage") as? Int) ?: 0
