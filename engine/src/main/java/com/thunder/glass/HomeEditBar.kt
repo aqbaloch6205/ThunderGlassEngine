@@ -438,15 +438,25 @@ internal class HomeEditBar private constructor(
 
     private class Grid(val name: String, val label: String, val current: Boolean)
 
-    private fun gridUri(path: String) = Uri.parse("content://${activity.packageName}.grid_control/$path")
-
+    /** Read straight from the launcher's own res/xml/device_profiles.xml (the grid provider is not always usable). */
     private fun grids(): List<Grid> = try {
         val out = ArrayList<Grid>()
-        activity.contentResolver.query(gridUri("list_options"), null, null, null, null)?.use { c ->
-            fun text(column: String) = c.getColumnIndex(column).let { if (it >= 0) c.getString(it) else null }
-            while (c.moveToNext()) {
-                val name = text("name") ?: continue
-                out += Grid(name, "${text("cols")} x ${text("rows")}", text("is_default").toBoolean())
+        val inv = activity.call("getDeviceProfile").field("inv")
+        val cols = inv?.field("numColumns")
+        val rows = inv?.field("numRows")
+        val ns = "http://schemas.android.com/apk/res-auto"
+        val id = res.getIdentifier("device_profiles", "xml", activity.packageName)
+        res.getXml(id).use { x ->
+            while (x.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                if (x.eventType != org.xmlpull.v1.XmlPullParser.START_TAG || x.name != "grid-option") continue
+                val name = x.getAttributeValue(ns, "name") ?: continue
+                val c = x.getAttributeValue(ns, "numColumns")?.toIntOrNull() ?: continue
+                val r = x.getAttributeValue(ns, "numRows")?.toIntOrNull() ?: continue
+                // deviceCategory is compiled to bit flags (1 = phone) or stays as text
+                val category = x.getAttributeValue(ns, "deviceCategory")
+                val flags = category?.let { Integer.decode(it.takeIf { t -> t.firstOrNull()?.isDigit() == true } ?: "-1") } ?: -1
+                val phone = if (flags >= 0) flags and 1 != 0 else category == null || category.contains("phone")
+                if (phone) out += Grid(name, "$c x $r", c == cols && r == rows)
             }
         }
         out
@@ -458,7 +468,7 @@ internal class HomeEditBar private constructor(
     private fun showGridPicker() {
         val list = grids()
         if (list.size < 2) {
-            toast("This launcher has no other grid layouts")
+            toast("Could not read grid layouts")
             return
         }
         android.app.AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -473,13 +483,30 @@ internal class HomeEditBar private constructor(
 
     private fun applyGrid(name: String) {
         dismiss(false)
-        try {
-            val values = android.content.ContentValues().apply { put("name", name) }
-            if (activity.contentResolver.update(gridUri("default_grid"), values, null, null) < 1) toast("Could not change grid")
-        } catch (t: Throwable) {
-            GlassLog.i("home edit bar: grid change failed ($t)")
-            toast("Could not change grid")
-        }
+        if (!setGridDirect(name) && !setGridByProvider(name)) toast("Could not change grid")
+    }
+
+    /** InvariantDeviceProfile.INSTANCE.get(context).setCurrentGrid(...) */
+    private fun setGridDirect(name: String): Boolean = try {
+        val type = loadClass("com.android.launcher3.InvariantDeviceProfile")!!
+        val holder = type.getDeclaredField("INSTANCE").apply { isAccessible = true }.get(null)!!
+        val idp = holder.javaClass.methods.first { it.name == "get" && it.parameterTypes.size == 1 }
+            .invoke(holder, activity.applicationContext)!!
+        val set = type.declaredMethods.first { it.name == "setCurrentGrid" }.apply { isAccessible = true }
+        if (set.parameterTypes.size == 2) set.invoke(idp, activity.applicationContext, name) else set.invoke(idp, name)
+        true
+    } catch (t: Throwable) {
+        GlassLog.i("home edit bar: setCurrentGrid failed ($t)")
+        false
+    }
+
+    private fun setGridByProvider(name: String): Boolean = try {
+        val values = android.content.ContentValues().apply { put("name", name) }
+        val uri = Uri.parse("content://${activity.packageName}.grid_control/default_grid")
+        activity.contentResolver.update(uri, values, null, null) > 0
+    } catch (t: Throwable) {
+        GlassLog.i("home edit bar: grid provider failed ($t)")
+        false
     }
 
     private fun items(): List<Item> = listOf(
