@@ -90,6 +90,45 @@ internal object FolderSpan {
             mode == FolderPrefs.MODE_SPOT || mode == FolderPrefs.MODE_ARCH) minOf(base, extraX(v)) else base
     }
 
+    // folder id + app count that already got its Auto shape in this process (a folder that is drawn again does nothing)
+    private val seeded = HashSet<String>()
+
+    /**
+     * A folder the launcher loaded from the database (first start from default_workspace.xml, restore, ...) is a plain 1x1
+     * until somebody presses the tick of the folder editor. This gives an Auto folder its shape the first time it is drawn,
+     * exactly what that tick does, and saves the new cells. Called from the draw hooks; the work runs after the draw.
+     */
+    fun ensureShape(view: View?) {
+        val v = view ?: return
+        val info = v.tag ?: return
+        val id = (info.field("id") as? Int) ?: return
+        if ((info.field("container") as? Int) != CONTAINER_DESKTOP) return
+        if (v.parent == null || v.width <= 0) return
+        if (FolderPrefs.rawHomeMode(id.toLong()) != FolderPrefs.MODE_AUTO) return
+        val count = (info.call("getContents") as? List<*>)?.size ?: return
+        if (count == 0) return
+        if (!seeded.add("$id:$count")) return
+        v.post {
+            try {
+                if (v.parent != null && apply(v, info)) {
+                    val writer = writerOf(v.context)
+                    if (writer != null) writer.call("updateItemInDatabase", info)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun writerOf(context: android.content.Context?): Any? {
+        var c: android.content.Context? = context
+        var guard = 0
+        while (c != null && guard++ < 8) {
+            c.call("getModelWriter")?.let { return it }
+            c = (c as? android.content.ContextWrapper)?.baseContext
+        }
+        return null
+    }
+
     /** The folder name sits under the shape, not in the middle of it. */
     fun placeLabel(view: View) {
         val label = view.field("mFolderName") as? View ?: return

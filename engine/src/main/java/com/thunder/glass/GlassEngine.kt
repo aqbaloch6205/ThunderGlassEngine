@@ -317,7 +317,7 @@ object GlassEngine {
 
     /** Extra width / height (px) of a multi-cell folder, read from the folder view and its FolderInfo. */
     @JvmStatic
-    fun folderExtraX(view: View?): Int = Guard.run(TAG, 0) { FolderSpan.extraX(view) }
+    fun folderExtraX(view: View?): Int = Guard.run(TAG, 0) { FolderSpan.ensureShape(view); FolderSpan.extraX(view) }
 
     @JvmStatic
     fun folderExtraY(view: View?): Int = Guard.run(TAG, 0) { FolderSpan.extraY(view) }
@@ -325,7 +325,7 @@ object GlassEngine {
     /** Keeps the folder name under a multi-cell shape (call at the start of FolderIcon.dispatchDraw). */
     @JvmStatic
     fun positionFolderLabel(view: View) {
-        Guard.run(TAG, Unit) { FolderSpan.placeLabel(view) }
+        Guard.run(TAG, Unit) { FolderSpan.ensureShape(view); FolderSpan.placeLabel(view) }
     }
 
     // ------------------------------------------------------------------ closed folder: swipe to flip pages
