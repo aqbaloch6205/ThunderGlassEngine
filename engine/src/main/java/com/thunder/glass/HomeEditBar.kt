@@ -2774,8 +2774,12 @@ internal class HomeEditBar private constructor(
         val loc = IntArray(2)
         var best: View? = null
         var bestD = Float.MAX_VALUE
+        // Only the page on screen can be tapped. Other pages may lie invisibly over it (page transition effects),
+        // and isShown() does not notice that, so their badges would catch taps on empty space.
+        val page = (workspace as? ViewGroup)?.getChildAt(pageIndex()) ?: return null
+        val current = page.call("getShortcutsAndWidgets") as? ViewGroup ?: return null
         for (v in badges.keys) {
-            if (v.width == 0 || !v.isShown) continue
+            if (v.parent !== current || v.width == 0 || !v.isShown) continue
             v.getLocationOnScreen(loc)
             val c = badgeCenter(v)
             val cx: Float = loc[0] + c.x * s
