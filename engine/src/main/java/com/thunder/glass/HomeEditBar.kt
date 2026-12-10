@@ -194,9 +194,9 @@ internal class HomeEditBar private constructor(
         val navBottom = decor.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars())?.bottom ?: 0
         val list = items()
         val visibleCount = minOf(list.size, VISIBLE_BUTTONS)
-        // with more buttons than fit, 5 are shown whole and the 6th peeks in by half: it tells you the strip scrolls
-        val perView = if (list.size > visibleCount) visibleCount + 0.5f else visibleCount.toFloat()
-        val cellW = minOf(dpi(108f), ((screenW - dpi(16f)) / perView).toInt())
+        // exactly 5 buttons per page; the rest are on the next page (swipe)
+        val perView = visibleCount
+        val cellW = minOf(dpi(108f), (screenW - dpi(16f)) / perView)
         val circle = minOf(dpi(62f), (cellW * 0.78f).toInt())
         screenWpx = screenW
         barBottom = navBottom + dpi(10f)
@@ -224,7 +224,11 @@ internal class HomeEditBar private constructor(
             // more buttons than fit: the strip scrolls sideways. The padding keeps the rising / scaling cells from being
             // clipped (the margin below takes it out again, so the bar stays where it was)
             val padV = dpi(START_RISE)
-            host = android.widget.HorizontalScrollView(activity).apply {
+            // empty slots fill up the last page so it can scroll fully into view
+            repeat((perView - list.size % perView) % perView) {
+                rowView.addView(View(activity), LinearLayout.LayoutParams(cellW, 1))
+            }
+            host = PagedStrip(activity, cellW * perView).apply {
                 isHorizontalScrollBarEnabled = false
                 overScrollMode = View.OVER_SCROLL_NEVER
                 isFillViewport = false
@@ -236,7 +240,7 @@ internal class HomeEditBar private constructor(
             hostBottom = barBottom - padV
             rootView.addView(
                 host,
-                FrameLayout.LayoutParams((cellW * perView).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                FrameLayout.LayoutParams(cellW * perView, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
                     .apply { bottomMargin = hostBottom }
             )
         } else {
@@ -411,12 +415,80 @@ internal class HomeEditBar private constructor(
 
     private class Item(val kind: Int, val label: String)
 
+    private class PagedStrip(context: Context, private val pageW: Int) : HorizontalScrollView(context) {
+        private var flung = false
+
+        override fun fling(velocityX: Int) {
+            flung = true
+            val x = scrollX / pageW.toFloat()
+            val page = if (velocityX > 0) kotlin.math.ceil(x) else kotlin.math.floor(x)
+            smoothScrollTo(page.toInt() * pageW, 0)
+        }
+
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) flung = false
+            val handled = super.onTouchEvent(ev)
+            val end = ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL
+            if (end && !flung) smoothScrollTo((scrollX + pageW / 2) / pageW * pageW, 0)
+            return handled
+        }
+    }
+
+    // ---- grid layout: uses Launcher3's own grid provider, which also moves the icons into the new grid
+
+    private class Grid(val name: String, val label: String, val current: Boolean)
+
+    private fun gridUri(path: String) = Uri.parse("content://${activity.packageName}.grid_control/$path")
+
+    private fun grids(): List<Grid> = try {
+        val out = ArrayList<Grid>()
+        activity.contentResolver.query(gridUri("list_options"), null, null, null, null)?.use { c ->
+            fun text(column: String) = c.getColumnIndex(column).let { if (it >= 0) c.getString(it) else null }
+            while (c.moveToNext()) {
+                val name = text("name") ?: continue
+                out += Grid(name, "${text("cols")} x ${text("rows")}", text("is_default").toBoolean())
+            }
+        }
+        out
+    } catch (t: Throwable) {
+        GlassLog.i("home edit bar: grid list failed ($t)")
+        emptyList()
+    }
+
+    private fun showGridPicker() {
+        val list = grids()
+        if (list.size < 2) {
+            toast("This launcher has no other grid layouts")
+            return
+        }
+        android.app.AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Grid layout")
+            .setSingleChoiceItems(list.map { it.label }.toTypedArray(), list.indexOfFirst { it.current }) { d, i ->
+                d.dismiss()
+                if (!list[i].current) applyGrid(list[i].name)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun applyGrid(name: String) {
+        dismiss(false)
+        try {
+            val values = android.content.ContentValues().apply { put("name", name) }
+            if (activity.contentResolver.update(gridUri("default_grid"), values, null, null) < 1) toast("Could not change grid")
+        } catch (t: Throwable) {
+            GlassLog.i("home edit bar: grid change failed ($t)")
+            toast("Could not change grid")
+        }
+    }
+
     private fun items(): List<Item> = listOf(
         Item(KIND_PAGES, "Pages"),
         Item(KIND_TRANSITION, "Transition"),
         Item(KIND_APPANIM, "App animation"),
         Item(KIND_WALLPAPER, launcherString("styles_wallpaper_button_text", "Wallpaper & style")),
         Item(KIND_WIDGETS, launcherString("widget_button_text", "Widgets")),
+        Item(KIND_GRID, "Grid layout"),
         Item(KIND_SETTINGS, launcherString("settings_button_text", "Home settings"))
     )
 
@@ -928,6 +1000,7 @@ internal class HomeEditBar private constructor(
         }
         when (kind) {
             KIND_PAGES -> { showPages(); return }
+            KIND_GRID -> { showGridPicker(); return }
             KIND_TRANSITION -> {
                 if (!TransitionPicker.show(activity)) Toast.makeText(activity, "Not available", Toast.LENGTH_SHORT).show()
                 return
@@ -3082,6 +3155,9 @@ internal class HomeEditBar private constructor(
                     path.lineTo(20.4f, 17.8f)
                     canvas.drawPath(path, stroke)
                 }
+                KIND_GRID -> {
+                    for (row in 0..2) for (col in 0..2) canvas.drawCircle(5.5f + col * 6.5f, 5.5f + row * 6.5f, 1.9f, fill)
+                }
                 KIND_WIDGETS -> {
                     rect.set(4f, 4f, 10.4f, 10.4f)
                     canvas.drawRoundRect(rect, 2f, 2f, stroke)
@@ -3206,6 +3282,7 @@ internal class HomeEditBar private constructor(
         private const val KIND_PLUS = 6
         private const val KIND_TRANSITION = 7
         private const val KIND_APPANIM = 8
+        private const val KIND_GRID = 9
         private const val VISIBLE_BUTTONS = 5 // buttons visible at once in the bar; more scroll sideways
 
         private val BLUE = Color.rgb(66, 133, 244)
