@@ -27,7 +27,6 @@ internal object RippleOverlay {
         cancel()
         // read the setting itself: the cached GlassConfig value can be stale (see UnlockRipple.start)
         val picked = ModulePrefs.int(PrefKeys.UNLOCK_STYLE, PrefKeys.DEFAULT_UNLOCK_STYLE).coerceIn(0, UnlockStyle.COUNT - 1)
-        GlassConfig.unlockStyle = picked
         val style = UnlockStyle.resolve(picked)
         GlassLog.d("unlock ripple: picked=$picked style=$style")
         val view: View = if (style == UnlockStyle.WATER) {
