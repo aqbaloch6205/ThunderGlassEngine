@@ -150,6 +150,7 @@ object GlassConfig {
     var folder = PrefKeys.DEFAULT_MODULE
         private set
     var popup = PrefKeys.DEFAULT_MODULE
+    var musicWidget = PrefKeys.DEFAULT_MODULE
         private set
     var dialogTint = PrefKeys.DEFAULT_DIALOG_TINT / 100f
         private set
@@ -401,6 +402,7 @@ object GlassConfig {
         dock = ModulePrefs.boolean(PrefKeys.DOCK, PrefKeys.DEFAULT_MODULE)
         folder = ModulePrefs.boolean(PrefKeys.FOLDER, PrefKeys.DEFAULT_MODULE)
         popup = ModulePrefs.boolean(PrefKeys.POPUP, PrefKeys.DEFAULT_MODULE)
+        musicWidget = ModulePrefs.boolean(PrefKeys.MUSIC_WIDGET, PrefKeys.DEFAULT_MODULE)
         underlay = ModulePrefs.boolean("underlay", true)
         dialogTint = percent(PrefKeys.DIALOG_TINT, PrefKeys.DEFAULT_DIALOG_TINT)
         dialogButtonTint = percent(PrefKeys.DIALOG_BUTTON_TINT, PrefKeys.DEFAULT_DIALOG_BUTTON_TINT)
@@ -442,7 +444,15 @@ object GlassConfig {
 
     private fun override(surface: String, param: String, inherited: Float): Float {
         val value = ModulePrefs.float(PrefKeys.styleOverride(surface, param), PrefKeys.INHERIT)
-        return if (value < 0f) inherited else value
+        return if (value < 0f) surfaceDefault(surface, param) ?: inherited else value
+    }
+
+    /** Surfaces with their own look out of the box (unset keys fall back to these, not to the global values). */
+    private fun surfaceDefault(surface: String, param: String): Float? = if (surface != PrefKeys.MUSIC_WIDGET) null else when (param) {
+        PrefKeys.BLUR_RADIUS -> 12f
+        PrefKeys.SATURATION -> 130f
+        PrefKeys.REFRACTION, PrefKeys.REFLECTION, PrefKeys.RIM, PrefKeys.SHADOW -> 200f
+        else -> null
     }
 
     private fun density(): Float = Resources.getSystem().displayMetrics.density
@@ -479,6 +489,7 @@ object GlassConfig {
         PrefKeys.DOCK -> dockActive
         PrefKeys.FOLDER -> folderActive
         PrefKeys.POPUP -> popupActive
+        PrefKeys.MUSIC_WIDGET -> isActive && musicWidget
         PrefKeys.TOASTS -> toastsActive
         PrefKeys.BACK_GESTURE -> backGestureActive
         PrefKeys.STATUS_BAR_CHIPS -> statusBarChipsActive

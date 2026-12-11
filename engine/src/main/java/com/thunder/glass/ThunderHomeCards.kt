@@ -27,6 +27,10 @@ internal object ThunderHomeCards {
     private const val PKG = "com.thunder.smartpage"
     private const val CARD_PROVIDER = "$PKG.HomeWidgetProvider"
     private const val GLASS_CLOCK = "$PKG.LiquidGlassClockWidget"
+    private const val NOW_PLAYING = "$PKG.NowPlayingWidget"
+
+    /** Now playing widgets that got the engine's glass (the widget then leaves its own slab out). */
+    private val musicGlass = WeakHashMap<AppWidgetHostView, Boolean>()
 
     private class Card(val widgetId: Int, val surface: SurfaceView) {
         var w = 0
@@ -104,7 +108,9 @@ internal object ThunderHomeCards {
         val ws = a.call("getWorkspace") as? ViewGroup ?: return
         val found = ArrayList<AppWidgetHostView>()
         val clocks = ArrayList<AppWidgetHostView>()
-        collect(ws, found, clocks, 0)
+        val music = ArrayList<AppWidgetHostView>()
+        collect(ws, found, clocks, music, 0)
+        for (hv in music) glassMusic(a, hv)
         glassClocks.keys.retainAll(clocks.toSet())
         for (hv in clocks) if (!glassClocks.containsKey(hv)) glassClocks[hv] = ""
         if (clocks.isNotEmpty()) reportGlassClocks(a, ws)
@@ -122,16 +128,57 @@ internal object ThunderHomeCards {
         refreshExcluded()
     }
 
-    private fun collect(v: View, cardsOut: MutableList<AppWidgetHostView>, clocksOut: MutableList<AppWidgetHostView>, depth: Int) {
+    private fun collect(
+        v: View,
+        cardsOut: MutableList<AppWidgetHostView>,
+        clocksOut: MutableList<AppWidgetHostView>,
+        musicOut: MutableList<AppWidgetHostView>,
+        depth: Int
+    ) {
         if (depth > 5) return
         if (v is AppWidgetHostView) {
             when (v.appWidgetInfo?.provider?.className) {
                 CARD_PROVIDER -> cardsOut += v
                 GLASS_CLOCK -> clocksOut += v
+                NOW_PLAYING -> musicOut += v
             }
             return
         }
-        if (v is ViewGroup) for (i in 0 until v.childCount) collect(v.getChildAt(i), cardsOut, clocksOut, depth + 1)
+        if (v is ViewGroup) for (i in 0 until v.childCount) collect(v.getChildAt(i), cardsOut, clocksOut, musicOut, depth + 1)
+    }
+
+    /**
+     * Now playing: the engine's own live glass behind the widget ("music_widget" surface: blur 12, refraction / reflection / rim /
+     * shadow 200, tint 5, saturation 130 unless set), shaped as the widget's rounded slab, and the widget told to drop its picture slab.
+     */
+    private fun glassMusic(a: Activity, hv: AppWidgetHostView) {
+        val on = GlassConfig.active(PrefKeys.MUSIC_WIDGET)
+        if (musicGlass[hv] == on) return
+        if (!on) {
+            // glass off: the widget draws its own slab again
+            if (musicGlass[hv] == true) GlassEngine.detach(hv)
+            musicGlass[hv] = false
+            reportMusicGlass(a, hv.appWidgetId, false)
+            return
+        }
+        val d = hv.resources.displayMetrics.density
+        hv.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 28f * d
+            setColor(android.graphics.Color.TRANSPARENT)
+        }
+        hv.clipToOutline = true
+        GlassEngine.attach(hv, PrefKeys.MUSIC_WIDGET)
+        musicGlass[hv] = true
+        reportMusicGlass(a, hv.appWidgetId, true)
+    }
+
+    private fun reportMusicGlass(a: Activity, id: Int, on: Boolean) {
+        val mgr = android.appwidget.AppWidgetManager.getInstance(a)
+        reporter.execute {
+            try { mgr.updateAppWidgetOptions(id, android.os.Bundle().apply { putBoolean("thunder_glass", on) }) } catch (t: Throwable) {
+                GlassLog.e("$TAG: music glass option for $id failed", t)
+            }
+        }
     }
 
     /**

@@ -96,6 +96,8 @@ object PrefKeys {
     const val INSTALLER_DIALOGS = "installer_dialogs"
     const val INSTALLER_DIALOG_TINT = "installer_dialog_tint"
     const val KEYBOARD = "keyboard"
+    /** Thunder "Now playing" home widget (page app): its own glass, ColorOS style frost. */
+    const val MUSIC_WIDGET = "music_widget"
     const val KEYBOARD_TINT = "keyboard_tint"
     const val KEYBOARD_KEY_TINT = "keyboard_key_tint"
     const val KEYBOARD_ACCENT_TINT = "keyboard_accent_tint"
@@ -132,7 +134,8 @@ object PrefKeys {
         TRANSITIONS,
         SETTINGS_CARDS,
         INSTALLER_DIALOGS,
-        KEYBOARD
+        KEYBOARD,
+        MUSIC_WIDGET
     )
     val STYLE_PARAMS = listOf(BLUR_RADIUS, REFRACTION, REFLECTION, RIM, SHADOW, SATURATION)
 

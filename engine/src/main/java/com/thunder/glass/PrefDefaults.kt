@@ -17,6 +17,7 @@ internal object PrefDefaults {
         "notification_tint" to 55f,
         "dock_tint" to 15f,
         "popup_tint" to 10f,
+        "music_widget_tint" to 5f,
         "folder_tint" to 20f,
         "notification_footer_tint" to 30f,
         "heads_up_tint" to 55f,
