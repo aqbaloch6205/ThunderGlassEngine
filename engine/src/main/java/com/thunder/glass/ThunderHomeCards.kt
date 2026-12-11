@@ -76,8 +76,10 @@ internal object ThunderHomeCards {
         ws.viewTreeObserver.addOnPreDrawListener {
             try { for ((hv, c) in cards) if (c.live) apply(ws, hv as ViewGroup, c) } catch (t: Throwable) { GlassLog.e("$TAG: update failed", t) }
             try { if (glassClocks.isNotEmpty()) reportGlassClocks(a, ws) } catch (t: Throwable) { GlassLog.e("$TAG: glass clock report failed", t) }
+            try { if (glassClocks.isNotEmpty()) GlassClockMotion.track(ws, glassClocks.keys.toList()) } catch (t: Throwable) { GlassLog.e("$TAG: glass clock motion failed", t) }
             true
         }
+        GlassClockMotion.install(a) { glassClocks.keys.toList() }
         requestScan(a)
     }
 
@@ -142,6 +144,7 @@ internal object ThunderHomeCards {
         val loc = IntArray(2)
         for ((hv, last) in glassClocks.entries.toList()) {
             if (!hv.isAttachedToWindow || hv.width <= 0) continue
+            if (hv.scaleX != 1f || hv.scaleY != 1f || hv.translationY != 0f) continue // mid-entrance: the rect would be off
             var page: View = hv
             while (page.parent !== ws) page = page.parent as? View ?: break
             if (page.parent !== ws) continue
