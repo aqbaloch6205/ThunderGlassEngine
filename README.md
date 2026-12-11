@@ -167,3 +167,6 @@ cards out of the status bar and the search pill. Water goal / cup size: `WATER_G
   "Search Google for ...". Empty field shows your recent apps. Logs: `adb logcat -s ThunderGlass | grep "smart page"`.
 - Every card opens its own settings: Today -> Date & time, Battery -> Battery usage, Storage -> Storage, Memory -> About phone,
   Water -> its own goal / cup size sheet.
+
+Now playing line: NowPlayingSeekGlow reads the widget's line view description ("tnp|position|at|speed|duration|playing|accent") and draws
+an AGSL line (SeekGlowView) over it in the host's overlay, animated every frame from the player's clock.

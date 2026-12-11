@@ -110,7 +110,10 @@ internal object ThunderHomeCards {
         val clocks = ArrayList<AppWidgetHostView>()
         val music = ArrayList<AppWidgetHostView>()
         collect(ws, found, clocks, music, 0)
-        for (hv in music) glassMusic(a, hv)
+        for (hv in music) {
+            glassMusic(a, hv)
+            if (musicGlass[hv] == true) NowPlayingSeekGlow.attach(hv) else NowPlayingSeekGlow.detach(hv)
+        }
         glassClocks.keys.retainAll(clocks.toSet())
         for (hv in clocks) if (!glassClocks.containsKey(hv)) glassClocks[hv] = ""
         if (clocks.isNotEmpty()) reportGlassClocks(a, ws)
