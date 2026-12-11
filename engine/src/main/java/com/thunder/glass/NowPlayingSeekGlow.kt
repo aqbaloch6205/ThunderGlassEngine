@@ -184,24 +184,24 @@ half4 main(float2 p) {
     float dy = p.y - cy;
     float3 lc = mix(acc, float3(1.0), 0.4);
 
-    // LIGHT, not a shape: five soft lobes of different length and spread added together, each a gaussian across the bar whose
-    // spread flares (curved, concave) toward the head, so the light bends up and down away from the bar and thins into a long tail.
+    // LIGHT as a cone: five soft lobes of different length added together, each a gaussian across the bar whose spread grows steadily
+    // from a point far behind up to the head (a cone, not a blob at the head), plus one long faint cone over them all.
     // Nothing has an edge: every lobe fades to nothing in both directions.
     float I = 0.0;
     for (int i = 0; i < 5; i++) {
         float f = float(i) / 4.0;
-        float L = (28.0 + 56.0 * f) * d;
-        float s0 = (8.5 - 3.5 * f) * d;
+        float L = (44.0 + 60.0 * f) * d;
+        float s0 = (8.0 - 3.0 * f) * d;
         float u = clamp(dx / L, 0.0, 1.0);
-        float sig = 0.9 * d + (s0 - 0.9 * d) * pow(1.0 - u, 2.2);
-        float along = (dx >= 0.0) ? pow(1.0 - u, 1.25) * (1.0 - step(L, dx)) : exp(-(dx * dx) / (2.0 * 2.2 * d * 2.2 * d));
-        I += 0.31 * along * exp(-(dy * dy) / (2.0 * sig * sig));
+        float sig = 0.8 * d + (s0 - 0.8 * d) * (1.0 - u);
+        float along = (dx >= 0.0) ? pow(1.0 - u, 0.85) * (1.0 - step(L, dx)) : exp(-(dx * dx) / (2.0 * 2.2 * d * 2.2 * d));
+        I += 0.26 * along * exp(-(dy * dy) / (2.0 * sig * sig));
     }
     // a wide dim bloom of the same light, above and below
-    float u2 = clamp(dx / (96.0 * d), 0.0, 1.0);
-    float sigH = (3.5 + 8.0 * pow(1.0 - u2, 2.0)) * d;
-    float alongH = (dx >= 0.0) ? pow(1.0 - u2, 1.6) : exp(-(dx * dx) / (2.0 * 4.0 * d * 4.0 * d));
-    I += 0.34 * alongH * exp(-(dy * dy) / (2.0 * sigH * sigH));
+    float u2 = clamp(dx / (120.0 * d), 0.0, 1.0);
+    float sigH = (1.4 + 8.0 * (1.0 - u2)) * d;
+    float alongH = (dx >= 0.0) ? pow(1.0 - u2, 1.1) : exp(-(dx * dx) / (2.0 * 2.5 * d * 2.5 * d));
+    I += 0.20 * alongH * exp(-(dy * dy) / (2.0 * sigH * sigH));
     // the light must be gone before the edge of this view, or the view's rectangle shows: fade it out well inside all four sides
     float halfH = res.y * 0.5;
     float env = 1.0 - smoothstep(5.0 * d, halfH - 1.0, abs(dy));
