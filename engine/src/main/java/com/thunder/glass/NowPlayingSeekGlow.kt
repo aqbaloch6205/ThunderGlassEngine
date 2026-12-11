@@ -169,39 +169,51 @@ half4 over(half4 s, half4 b) { return s + b * (1.0 - s.a); }
 
 half4 main(float2 p) {
     float cy = res.y * 0.5;
-    float th = 1.8 * d;
+    float th = 1.3 * d;
     float x0 = th;
     float x1 = res.x - th;
     float hx = x0 + (x1 - x0) * prog;
 
-    // track: a faint capsule
+    // track: a faint thin capsule
     float dtr = length(p - float2(clamp(p.x, x0, x1), cy)) - th;
-    float ta = clamp(0.5 - dtr, 0.0, 1.0) * 0.26;
+    float ta = clamp(0.5 - dtr, 0.0, 1.0) * 0.24;
     half4 o = half4(ta, ta, ta, ta);
     if (prog <= 0.0) return o;
 
-    float3 hot = mix(acc, float3(1.0), 0.45);
     float dx = hx - p.x;
-    float dy = abs(p.y - cy);
+    float dy = p.y - cy;
+    float3 lc = mix(acc, float3(1.0), 0.4);
 
-    // flare, as ColorOS draws it: not a beam but the bar itself catching light. A soft sleeve of light hugs the played bar, thickest right
-    // at the head (where it stops square) and thinning to nothing about 55 dp back; brightest at the head, fading with distance.
-    float L = 56.0 * d;
-    float H = 6.5 * d;
-    float u = clamp(dx / L, 0.0, 1.0);
-    float hh = max(H * pow(1.0 - u, 0.8), 0.6 * d);
-    float inside = clamp(dx + 0.5, 0.0, 1.0) * (1.0 - step(L, dx));
-    float prof = exp(-2.2 * (dy * dy) / (hh * hh));
-    float fl = inside * prof * pow(1.0 - u, 1.3) * 0.8 * alive * (1.0 + 0.02 * sin(time * 2.0 + dx * 0.05));
-    float3 fc = mix(acc, float3(1.0), 0.3);
-    o = over(half4(half3(fc * fl), fl), o);
+    // LIGHT, not a shape: five soft lobes of different length and spread added together, each a gaussian across the bar whose
+    // spread flares (curved, concave) toward the head, so the light bends up and down away from the bar and thins into a long tail.
+    // Nothing has an edge: every lobe fades to nothing in both directions.
+    float I = 0.0;
+    for (int i = 0; i < 5; i++) {
+        float f = float(i) / 4.0;
+        float L = (28.0 + 56.0 * f) * d;
+        float s0 = (7.5 - 3.0 * f) * d;
+        float u = clamp(dx / L, 0.0, 1.0);
+        float sig = 0.9 * d + (s0 - 0.9 * d) * pow(1.0 - u, 2.2);
+        float along = (dx >= 0.0) ? pow(1.0 - u, 1.25) * (1.0 - step(L, dx)) : exp(-(dx * dx) / (2.0 * 2.2 * d * 2.2 * d));
+        I += 0.27 * along * exp(-(dy * dy) / (2.0 * sig * sig));
+    }
+    // a wide dim bloom of the same light, above and below
+    float u2 = clamp(dx / (96.0 * d), 0.0, 1.0);
+    float sigH = (3.0 + 8.5 * pow(1.0 - u2, 2.0)) * d;
+    float alongH = (dx >= 0.0) ? pow(1.0 - u2, 1.6) : exp(-(dx * dx) / (2.0 * 4.0 * d * 4.0 * d));
+    I += 0.30 * alongH * exp(-(dy * dy) / (2.0 * sigH * sigH));
+    I = clamp(I * alive, 0.0, 1.0);
+    // a whisper of grain so the gradient never bands
+    float n = fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453);
+    I = clamp(I * (1.0 + (n - 0.5) * 0.04), 0.0, 1.0);
+    o = over(half4(half3(lc * I), I * 0.9), o);
 
-    // played bar: rounded at the start, a square cut at the head; faint at the start, white at the head
+    // played part: a thin line, faint at the start, white at the head, a square cut at the head; it sits inside the light
     float dpl = length(p - float2(clamp(p.x, x0, hx), cy)) - th;
     float pa = clamp(0.5 - dpl, 0.0, 1.0) * clamp(dx + 0.5, 0.0, 1.0);
     float t = clamp((p.x - x0) / max(hx - x0, 1.0), 0.0, 1.0);
-    float3 pc = mix(hot, float3(1.0), smoothstep(0.35, 1.0, t));
-    float a = pa * mix(0.12, 1.0, smoothstep(0.0, 0.7, t));
+    float a = pa * mix(0.10, 1.0, smoothstep(0.0, 0.85, t));
+    float3 pc = mix(lc, float3(1.0), smoothstep(0.3, 1.0, t));
     o = over(half4(half3(pc * a), a), o);
 
     o = clamp(o, 0.0, 1.0);
