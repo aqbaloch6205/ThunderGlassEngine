@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.WindowManager
+import com.thunder.glass.internal.GlassLog
 import com.thunder.glass.internal.Guard
 import com.thunder.glass.internal.HostApplication
 
@@ -24,7 +25,11 @@ internal object RippleOverlay {
 
     fun play(context: Context, origin: PointF, durationScale: Float) {
         cancel()
-        val style = UnlockStyle.resolve(GlassConfig.unlockStyle)
+        // read the setting itself: the cached GlassConfig value can be stale (see UnlockRipple.start)
+        val picked = ModulePrefs.int(PrefKeys.UNLOCK_STYLE, PrefKeys.DEFAULT_UNLOCK_STYLE).coerceIn(0, UnlockStyle.COUNT - 1)
+        GlassConfig.unlockStyle = picked
+        val style = UnlockStyle.resolve(picked)
+        GlassLog.d("unlock ripple: picked=$picked style=$style")
         val view: View = if (style == UnlockStyle.WATER) {
             UnlockRippleView(context, origin, durationScale) { finished -> remove(finished) }
         } else {

@@ -577,7 +577,6 @@ internal class HomeEditBar private constructor(
         Item(KIND_PAGES, "Pages"),
         Item(KIND_TRANSITION, "Transition"),
         Item(KIND_APPANIM, "App animation"),
-        Item(KIND_UNLOCK, "Unlock style"),
         Item(KIND_WALLPAPER, launcherString("styles_wallpaper_button_text", "Wallpaper & style")),
         Item(KIND_WIDGETS, launcherString("widget_button_text", "Widgets")),
         Item(KIND_GRID, "Grid layout"),

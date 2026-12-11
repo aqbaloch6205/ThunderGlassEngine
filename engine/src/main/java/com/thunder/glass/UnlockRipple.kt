@@ -64,11 +64,15 @@ object UnlockRipple {
         GlassConfig.unlockRippleActive && (RippleOverlay.isShowing || SystemClock.uptimeMillis() - fingerprintAt < STOCK_MUTE_MS)
 
     private fun start() {
+        // SystemUI can get its first unlock before any glass view started the engine: then GlassConfig still holds the
+        // built-in defaults (style 0 = Water) and the settings listener is not registered. Start it here, so the picked
+        // unlock style is read and later changes are followed.
+        val context = HostApplication.get() ?: return
+        GlassEngine.init(context)
         if (!GlassConfig.unlockRippleActive) return
         val now = SystemClock.uptimeMillis()
         if (now - startedAt < DEDUPE_MS) return
         startedAt = now
-        val context = HostApplication.get() ?: return
         RippleOverlay.play(context, origin(context), DURATION_SCALE)
     }
 
