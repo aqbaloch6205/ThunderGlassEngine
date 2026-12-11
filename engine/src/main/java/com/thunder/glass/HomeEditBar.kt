@@ -1114,6 +1114,14 @@ internal class HomeEditBar private constructor(
     }
 
     private fun openWallpaper(): Boolean {
+        // Thunder Styles (system app, no app-drawer icon): wallpapers + every other style; the stock picker is the fallback
+        val styles = Intent()
+            .setClassName(STYLES_PACKAGE, "$STYLES_PACKAGE.HomeActivity")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (start(styles)) {
+            GlassLog.i("home edit bar: wallpaper & style opened in $STYLES_PACKAGE")
+            return true
+        }
         val pkg = launcherString("wallpaper_picker_package", "")
         fun intent(withPackage: Boolean) = Intent(Intent.ACTION_SET_WALLPAPER)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -3373,6 +3381,7 @@ internal class HomeEditBar private constructor(
         private const val TAG = "HomeEditBar"
 
         private const val KIND_WALLPAPER = 0
+        private const val STYLES_PACKAGE = "com.thunder.styles"
         private const val KIND_WIDGETS = 1
         private const val KIND_SETTINGS = 2
         private const val KIND_PAGES = 3
