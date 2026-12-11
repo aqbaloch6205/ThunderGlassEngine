@@ -93,8 +93,8 @@ internal object NowPlayingSeekGlow {
 /**
  * The now playing line, drawn by an AGSL shader and moved every frame from the player's own clock (position + elapsed time x speed),
  * so it glides instead of stepping. Light physics: a capsule track, a played part that is faint at the start and white-hot at the head,
- * a flare that streams BACK from the head as a cone (a point far behind, widest at the head, fading with distance, shimmering a
- * little) in the cover's colour, and a bloom on the head itself.
+ * a crisp flare cone streaming BACK from the head in the cover's colour (a point far behind, full height at the head), and the played
+ * bar ends in a square cut at the head, like ColorOS.
  */
 internal class SeekGlowView(ctx: android.content.Context) : android.view.View(ctx) {
 
@@ -180,35 +180,30 @@ half4 main(float2 p) {
     half4 o = half4(ta, ta, ta, ta);
     if (prog <= 0.0) return o;
 
-    float3 hot = mix(acc, float3(1.0), 0.5);
-
-    // played part: faint at the start, the cover's light in the middle, white at the head
-    float dpl = length(p - float2(clamp(p.x, x0, hx), cy)) - th;
-    float pa = clamp(0.5 - dpl, 0.0, 1.0);
-    float t = clamp((p.x - x0) / max(hx - x0, 1.0), 0.0, 1.0);
-    float3 pc = mix(hot, float3(1.0), smoothstep(0.55, 1.0, t));
-    float a = pa * mix(0.10, 1.0, smoothstep(0.0, 0.8, t));
-    o = over(half4(half3(pc * a), a), o);
-
-    // flare: streams back from the head as a cone, widest at the head
+    float3 hot = mix(acc, float3(1.0), 0.45);
     float dx = hx - p.x;
     float dy = abs(p.y - cy);
-    float L = 100.0 * d;
-    float k = clamp(1.0 - max(dx, 0.0) / L, 0.0, 1.0);
-    float hw = (1.0 + 9.0 * k * k) * d;
-    float g = exp(-(dy * dy) / (hw * hw));
-    float shimmer = 1.0 + 0.06 * sin(time * 2.4 + dx * 0.04) * alive;
-    float ahead = smoothstep(-5.0 * d, 0.0, dx);
-    float fl = pow(k, 1.5) * g * ahead * 0.9 * shimmer * alive;
-    float3 fc = mix(acc, float3(1.0), 0.3);
-    o = over(half4(half3(fc * fl), fl * 0.55), o);
 
-    // bloom on the head: a white core and a wider halo in the cover's colour
-    float r = length(p - float2(hx, cy));
-    float core = exp(-(r * r) / (2.0 * 4.5 * d * 4.5 * d));
-    float halo = exp(-(r * r) / (2.0 * 12.0 * d * 12.0 * d)) * 0.5 * alive;
-    o = over(half4(half3(hot * halo), halo * 0.6), o);
-    o = over(half4(half3(1.0) * core, core * 0.95), o);
+    // flare: a crisp cone behind the head. Sharp edges (1 px anti-aliasing), full height at the head, a point far behind;
+    // brightest at the head and along the middle, fading toward the tip and the edges.
+    float L = 110.0 * d;
+    float H = 10.0 * d;
+    float u = clamp(dx / L, 0.0, 1.0);
+    float hh = H * (1.0 - u);
+    float cone = clamp(hh - dy + 0.5, 0.0, 1.0) * step(0.0, dx) * (1.0 - step(L, dx));
+    float mid = 0.45 + 0.55 * (1.0 - clamp(dy / max(hh, 0.001), 0.0, 1.0));
+    float shimmer = 1.0 + 0.05 * sin(time * 2.2 + dx * 0.05) * alive;
+    float fl = cone * pow(1.0 - u, 1.35) * mid * 0.92 * shimmer * alive;
+    float3 fc = mix(acc, float3(1.0), 0.25);
+    o = over(half4(half3(fc * fl), fl), o);
+
+    // played bar: rounded at the start, a square cut at the head; faint at the start, white at the head
+    float dpl = length(p - float2(clamp(p.x, x0, hx), cy)) - th;
+    float pa = clamp(0.5 - dpl, 0.0, 1.0) * clamp(dx + 0.5, 0.0, 1.0);
+    float t = clamp((p.x - x0) / max(hx - x0, 1.0), 0.0, 1.0);
+    float3 pc = mix(hot, float3(1.0), smoothstep(0.35, 1.0, t));
+    float a = pa * mix(0.12, 1.0, smoothstep(0.0, 0.7, t));
+    o = over(half4(half3(pc * a), a), o);
 
     o = clamp(o, 0.0, 1.0);
     return half4(min(o.rgb, half3(o.a)), o.a);
