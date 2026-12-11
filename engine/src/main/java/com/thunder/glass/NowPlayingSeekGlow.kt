@@ -191,7 +191,7 @@ half4 main(float2 p) {
     for (int i = 0; i < 5; i++) {
         float f = float(i) / 4.0;
         float L = (28.0 + 56.0 * f) * d;
-        float s0 = (7.5 - 3.0 * f) * d;
+        float s0 = (6.0 - 2.5 * f) * d;
         float u = clamp(dx / L, 0.0, 1.0);
         float sig = 0.9 * d + (s0 - 0.9 * d) * pow(1.0 - u, 2.2);
         float along = (dx >= 0.0) ? pow(1.0 - u, 1.25) * (1.0 - step(L, dx)) : exp(-(dx * dx) / (2.0 * 2.2 * d * 2.2 * d));
@@ -199,10 +199,14 @@ half4 main(float2 p) {
     }
     // a wide dim bloom of the same light, above and below
     float u2 = clamp(dx / (96.0 * d), 0.0, 1.0);
-    float sigH = (3.0 + 8.5 * pow(1.0 - u2, 2.0)) * d;
+    float sigH = (3.0 + 5.0 * pow(1.0 - u2, 2.0)) * d;
     float alongH = (dx >= 0.0) ? pow(1.0 - u2, 1.6) : exp(-(dx * dx) / (2.0 * 4.0 * d * 4.0 * d));
     I += 0.30 * alongH * exp(-(dy * dy) / (2.0 * sigH * sigH));
-    I = clamp(I * alive, 0.0, 1.0);
+    // the light must be gone before the edge of this view, or the view's rectangle shows: fade it out well inside all four sides
+    float halfH = res.y * 0.5;
+    float env = 1.0 - smoothstep(3.0 * d, halfH - 1.0, abs(dy));
+    float envx = smoothstep(0.0, 8.0 * d, p.x) * (1.0 - smoothstep(res.x - 8.0 * d, res.x, p.x));
+    I = clamp(I * alive * env * env * envx, 0.0, 1.0);
     // a whisper of grain so the gradient never bands
     float n = fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453);
     I = clamp(I * (1.0 + (n - 0.5) * 0.04), 0.0, 1.0);
