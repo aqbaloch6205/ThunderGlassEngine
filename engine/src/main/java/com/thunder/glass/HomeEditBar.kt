@@ -577,6 +577,7 @@ internal class HomeEditBar private constructor(
         Item(KIND_PAGES, "Pages"),
         Item(KIND_TRANSITION, "Transition"),
         Item(KIND_APPANIM, "App animation"),
+        Item(KIND_UNLOCK, "Unlock style"),
         Item(KIND_WALLPAPER, launcherString("styles_wallpaper_button_text", "Wallpaper & style")),
         Item(KIND_WIDGETS, launcherString("widget_button_text", "Widgets")),
         Item(KIND_GRID, "Grid layout"),
@@ -1063,6 +1064,7 @@ internal class HomeEditBar private constructor(
         EditConfirmDialog.dismissCurrent(false)
         TransitionPicker.dismissCurrent(false)
         AppAnimPicker.dismissCurrent(false)
+        UnlockStylePicker.dismissCurrent(false)
         WorkspaceFx.paused = false
         IconWiggle.stop()
         badges.forEach { (v, d) -> try { v.overlay.remove(d) } catch (_: Throwable) { } }
@@ -1101,6 +1103,10 @@ internal class HomeEditBar private constructor(
             }
             KIND_APPANIM -> {
                 if (!AppAnimPicker.show(activity)) Toast.makeText(activity, "Not available", Toast.LENGTH_SHORT).show()
+                return
+            }
+            KIND_UNLOCK -> {
+                if (!UnlockStylePicker.show(activity)) Toast.makeText(activity, "Not available", Toast.LENGTH_SHORT).show()
                 return
             }
         }
@@ -1317,7 +1323,7 @@ internal class HomeEditBar private constructor(
     private inner class Watcher(private val base: Window.Callback) : Window.Callback by base {
 
         override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
-            if (event != null && !EditConfirmDialog.isShowing() && !TransitionPicker.isShowing() && !AppAnimPicker.isShowing() && !GridPicker.isShowing()) {
+            if (event != null && !EditConfirmDialog.isShowing() && !TransitionPicker.isShowing() && !AppAnimPicker.isShowing() && !UnlockStylePicker.isShowing() && !GridPicker.isShowing()) {
                 if (Guard.run(TAG, false) { handleBadgeTouch(event) }) return true
                 Guard.run(TAG, Unit) { track(event) }
             }
@@ -1330,6 +1336,7 @@ internal class HomeEditBar private constructor(
                     if (GridPicker.isShowing()) GridPicker.dismiss()
                     else if (TransitionPicker.isShowing()) TransitionPicker.dismissCurrent(true)
                     else if (AppAnimPicker.isShowing()) AppAnimPicker.dismissCurrent(true)
+                    else if (UnlockStylePicker.isShowing()) UnlockStylePicker.dismissCurrent(true)
                     else if (EditConfirmDialog.isShowing()) EditConfirmDialog.dismissCurrent(true) else onBack()
                 }
                 return true
@@ -3318,6 +3325,19 @@ internal class HomeEditBar private constructor(
                     path.lineTo(21.6f, 14.2f)
                     canvas.drawPath(path, stroke)
                 }
+                KIND_UNLOCK -> {
+                    // a padlock with its shackle
+                    rect.set(5.6f, 10.6f, 18.4f, 20.6f)
+                    canvas.drawRoundRect(rect, 2.6f, 2.6f, stroke)
+                    path.reset()
+                    path.moveTo(8.6f, 10.6f)
+                    path.lineTo(8.6f, 7.8f)
+                    rect.set(8.6f, 3.4f, 15.4f, 10.2f)
+                    path.arcTo(rect, 180f, 180f, false)
+                    path.lineTo(15.4f, 10.6f)
+                    canvas.drawPath(path, stroke)
+                    canvas.drawCircle(12f, 15.4f, 1.3f, fill)
+                }
                 KIND_CLOSE -> {
                     canvas.drawLine(6.2f, 6.2f, 17.8f, 17.8f, stroke)
                     canvas.drawLine(17.8f, 6.2f, 6.2f, 17.8f, stroke)
@@ -3392,6 +3412,7 @@ internal class HomeEditBar private constructor(
         private const val KIND_APPANIM = 8
         private const val KIND_GRID = 9
         private const val KIND_SHAPE = 10
+        private const val KIND_UNLOCK = 11
         private const val VISIBLE_BUTTONS = 5 // buttons visible at once in the bar; more scroll sideways
 
         private val BLUE = Color.rgb(66, 133, 244)
@@ -3468,6 +3489,7 @@ internal class HomeEditBar private constructor(
         /** true = handled (shown or already open), false = host should show its stock popup. */
         fun show(activity: Activity, hotseat: View?): Boolean {
             if (!ModulePrefs.boolean("home_edit_bar", true)) return false
+            UnlockSettle.cancel() // icons back in place before the edit bar takes the dock
             val open = current
             if (open != null) {
                 if (open.activity === activity && !open.closing) {

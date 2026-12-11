@@ -124,6 +124,8 @@ object GlassConfig {
         private set
     var unlockRippleSpeed = PrefKeys.DEFAULT_UNLOCK_RIPPLE_SPEED / 100f
         private set
+    var unlockStyle = PrefKeys.DEFAULT_UNLOCK_STYLE
+        private set
     var sliderTint = PrefKeys.DEFAULT_SLIDER_TINT / 100f
         private set
     var activeSliderTint = PrefKeys.DEFAULT_ACTIVE_SLIDER_TINT / 100f
@@ -388,6 +390,7 @@ object GlassConfig {
         unlockRippleDurationMs = ModulePrefs.float(PrefKeys.UNLOCK_RIPPLE_DURATION, PrefKeys.DEFAULT_UNLOCK_RIPPLE_DURATION).toLong()
         unlockRippleStrength = percent(PrefKeys.UNLOCK_RIPPLE_STRENGTH, PrefKeys.DEFAULT_UNLOCK_RIPPLE_STRENGTH)
         unlockRippleSpeed = percent(PrefKeys.UNLOCK_RIPPLE_SPEED, PrefKeys.DEFAULT_UNLOCK_RIPPLE_SPEED)
+        unlockStyle = ModulePrefs.int(PrefKeys.UNLOCK_STYLE, PrefKeys.DEFAULT_UNLOCK_STYLE).coerceIn(0, UnlockStyle.COUNT - 1)
         sliderTint = percent(PrefKeys.SLIDER_TINT, PrefKeys.DEFAULT_SLIDER_TINT)
         activeSliderTint = percent(PrefKeys.ACTIVE_SLIDER_TINT, PrefKeys.DEFAULT_ACTIVE_SLIDER_TINT)
         buttons = ModulePrefs.boolean(PrefKeys.BUTTONS, PrefKeys.DEFAULT_MODULE)

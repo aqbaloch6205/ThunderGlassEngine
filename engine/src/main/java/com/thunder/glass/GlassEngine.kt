@@ -59,9 +59,13 @@ object GlassEngine {
             HostApplication.remember(context)
             ModulePrefs.init(context)
             GlassConfig.reload()
-            ModulePrefs.addListener {
-                GlassConfig.reload()
-                refreshAll()
+            ModulePrefs.addListener { key ->
+                // the unlock tick changes on every unlock: it is a signal, not a setting, so nothing is reloaded for it
+                if (key != PrefKeys.UNLOCK_TICK) {
+                    GlassConfig.reload()
+                    refreshAll()
+                }
+                UnlockSettle.onPrefsChanged(key)
             }
             CapturePacing.start { refreshAll() }
             WindowBlurState.start { blurListeners.forEach { Guard.run(TAG, Unit) { it.run() } } }
@@ -906,6 +910,7 @@ object GlassEngine {
     @JvmStatic
     fun onWorkspaceScrolled(workspace: android.view.View) = Guard.run(TAG, Unit) {
         JankMonitor.maybeAttach(workspace)
+        UnlockSettle.install(workspace)
         WorkspaceFx.onScroll(workspace)
     }
 
@@ -919,6 +924,7 @@ object GlassEngine {
         HomeEditBar.openOnDefaultPage(workspace)
         HomeEditBar.installReturnToDefault(workspace)
         SmartPage.install(workspace)
+        UnlockSettle.install(workspace)
     }
 
     /** Workspace.canRemoveEmptyScreen (smali): false = keep this empty page (only the page being removed is stripped). */

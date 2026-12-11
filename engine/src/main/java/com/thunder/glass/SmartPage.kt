@@ -333,7 +333,7 @@ internal object SmartPage {
             MotionEvent.ACTION_DOWN -> {
                 dragging = false
                 if (showing || !enabled(a)) return
-                if (HomeEditBar.isShown() || TransitionPicker.isShowing() || AppAnimPicker.isShowing()) return
+                if (HomeEditBar.isShown() || TransitionPicker.isShowing() || AppAnimPicker.isShowing() || UnlockStylePicker.isShowing()) return
                 if (send(BEGIN, false) { it.writeStrongBinder(callback) } != 1) return
                 showing = true
                 dragging = true

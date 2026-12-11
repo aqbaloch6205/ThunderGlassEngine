@@ -26,18 +26,20 @@ object UnlockRipple {
     private var touchAt = 0L
     private val touch = PointF()
     private var startedAt = 0L
+    private var settleSignaledAt = 0L
+    private val settleWriter by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
 
     /** KeyguardTransitionRepositoryImpl.emitTransition: pass step.from / step.to / step.transitionState as strings. */
     fun onKeyguardTransition(from: String, to: String, state: String) {
         when {
-            to == GONE && from in LOCKED && state == STARTED -> mainHandler.post { Guard.run(TAG_START, Unit) { start() } }
+            to == GONE && from in LOCKED && state == STARTED -> mainHandler.post { Guard.run(TAG_START, Unit) { signalSettle(); start() } }
             to in LOCKED && state == STARTED -> mainHandler.post { Guard.run(TAG_CANCEL, Unit) { RippleOverlay.cancel() } }
         }
     }
 
     /** KeyguardStateControllerImpl.notifyKeyguardGoingAway(boolean) */
     fun onKeyguardGoingAway(goingAway: Boolean) {
-        if (goingAway) mainHandler.post { Guard.run(TAG_START, Unit) { start() } }
+        if (goingAway) mainHandler.post { Guard.run(TAG_START, Unit) { signalSettle(); start() } }
     }
 
     /** KeyguardUpdateMonitor.onFingerprintAuthenticated */
@@ -70,6 +72,21 @@ object UnlockRipple {
         RippleOverlay.play(context, origin(context), DURATION_SCALE)
     }
 
+    /**
+     * Tells the launcher process that the phone was unlocked (see [UnlockSettle]): a changing number in
+     * `thunder_glass_unlock_tick`. SystemUI may write Settings.System; the write is a binder call, so it runs off the main thread.
+     */
+    private fun signalSettle() {
+        val now = SystemClock.uptimeMillis()
+        if (now - settleSignaledAt < DEDUPE_MS) return
+        settleSignaledAt = now
+        val context = HostApplication.get() ?: return
+        ModulePrefs.init(context)
+        if (ModulePrefs.int(PrefKeys.UNLOCK_SETTLE, UnlockSettle.DEFAULT) == UnlockSettle.OFF) return
+        val tick = (System.currentTimeMillis() and 0x7fffffffL).toInt()
+        settleWriter.execute { Guard.run(TAG_SETTLE, Unit) { ModulePrefs.putInt(PrefKeys.UNLOCK_TICK, tick) } }
+    }
+
     private fun origin(context: Context): PointF {
         val now = SystemClock.uptimeMillis()
         if (now - fingerprintAt < RECENT_MS) {
@@ -83,3 +100,4 @@ object UnlockRipple {
 private const val TAG_START = "UnlockRipple.start"
 private const val TAG_CANCEL = "UnlockRipple.cancel"
 private const val TAG_SENSOR = "UnlockRipple.sensor"
+private const val TAG_SETTLE = "UnlockRipple.settle"

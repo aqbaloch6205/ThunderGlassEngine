@@ -49,6 +49,8 @@ internal object PrefDefaults {
         "unlock_ripple_duration" to 1400f,
         "unlock_ripple_strength" to 100f,
         "unlock_ripple_speed" to 100f,
+        "unlock_style" to 0f,
+        "unlock_settle" to 1f,
         "back_gesture_tint" to 35f,
         "button_tint" to 60f,
         "status_bar_chip_tint" to 70f,

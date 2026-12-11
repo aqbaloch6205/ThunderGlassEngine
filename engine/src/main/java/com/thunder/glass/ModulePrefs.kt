@@ -82,6 +82,16 @@ object ModulePrefs {
         }
     }
 
+    /** Writes a Settings.System value; false when the host app is not allowed to (no WRITE_SETTINGS). */
+    fun putInt(key: String, value: Int): Boolean {
+        val cr = resolver ?: return false
+        return try {
+            Settings.System.putInt(cr, PREFIX + key, value)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun int(key: String, default: Int): Int {
         val cr = resolver ?: return default
         return try {

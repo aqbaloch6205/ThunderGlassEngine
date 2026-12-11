@@ -5,6 +5,7 @@ import android.graphics.PixelFormat
 import android.graphics.PointF
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.WindowManager
 import com.thunder.glass.internal.Guard
 import com.thunder.glass.internal.HostApplication
@@ -16,17 +17,22 @@ internal object RippleOverlay {
     private const val TAG_REMOVE = "RippleOverlay.remove"
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var current: UnlockRippleView? = null
+    private var current: UnlockEffect? = null
 
     val isShowing: Boolean
         get() = current != null
 
     fun play(context: Context, origin: PointF, durationScale: Float) {
         cancel()
-        val view = UnlockRippleView(context, origin, durationScale) { finished -> remove(finished) }
+        val style = UnlockStyle.resolve(GlassConfig.unlockStyle)
+        val view: View = if (style == UnlockStyle.WATER) {
+            UnlockRippleView(context, origin, durationScale) { finished -> remove(finished) }
+        } else {
+            UnlockStyleView(context, origin, style) { finished -> remove(finished) }
+        }
         val manager = context.getSystemService(WindowManager::class.java) ?: return
         manager.addView(view, layoutParams())
-        current = view
+        current = view as UnlockEffect
     }
 
     fun cancel() {
@@ -38,8 +44,8 @@ internal object RippleOverlay {
         return PointF(bounds?.exactCenterX() ?: 0f, bounds?.exactCenterY() ?: 0f)
     }
 
-    private fun remove(view: UnlockRippleView) {
-        if (current === view) current = null
+    private fun remove(view: View) {
+        if (current === view as UnlockEffect) current = null
         mainHandler.post {
             Guard.run(TAG_REMOVE, Unit) {
                 if (view.isAttachedToWindow) HostApplication.get()?.getSystemService(WindowManager::class.java)?.removeViewImmediate(view)

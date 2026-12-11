@@ -170,3 +170,22 @@ cards out of the status bar and the search pill. Water goal / cup size: `WATER_G
 
 Now playing line: NowPlayingSeekGlow reads the widget's line view description ("tnp|position|at|speed|duration|playing|accent") and draws
 an AGSL line (SeekGlowView) over it in the host's overlay, animated every frame from the player's clock.
+
+## Unlock styles (Settings.System `thunder_glass_unlock_style`)
+0 Water ripple (default, refraction), 1 Aura (glow ring), 2 Aurora (ribbons rising), 3 Prism (RGB dispersion shockwave),
+4 Bloom (soft flash + glass ring + light sweep), 5 Edge (rainbow light around the screen border), 6 Random (new style each unlock).
+`unlock_ripple_duration`, `unlock_ripple_strength` and `unlock_ripple_speed` apply to every style.
+Edit bar -> **Unlock style** opens a sheet with a live preview of every style; tap = pick (writes the setting). Needs WRITE_SETTINGS for the launcher (a system app has it).
+Example: `settings put system thunder_glass_unlock_style 3`. Code: `UnlockStyle.kt` (ids + AGSL), `UnlockStyleView.kt`, `RippleOverlay.kt` (picks the view), `UnlockStylePicker.kt` (sheet).
+No extra smali: the styles use the same unlock hooks as the water ripple.
+
+## Unlock settle (Settings.System `thunder_glass_unlock_settle`)
+After an unlock the home screen settles into place (iOS / ColorOS feel). Works together with any unlock style.
+0 Off, 1 Zoom (home comes from slightly bigger, iOS-like, default), 2 Rise (home grows out of the depth with a soft spring),
+3 Spring (icons pop in row by row), 4 Ripple (icons pop in as a wave from the fingerprint sensor), 5 Float (icons float up
+from the dock), 6 Random. Picked in the same **Unlock style** sheet, second row "Home after unlock".
+Signal: SystemUI (`UnlockRipple`, on the existing keyguard hooks) writes a changing number to `thunder_glass_unlock_tick`;
+the launcher's settings observer sees it and animates the current page + dock (`UnlockSettle.kt`). The launcher remembers
+its workspace in `onWorkspaceBound` / `onWorkspaceScrolled`. Whole-home zoom uses `View.animationMatrix`, icons use
+scale / alpha / translationY and are always put back at the end. No extra smali.
+Example: `settings put system thunder_glass_unlock_settle 3`.

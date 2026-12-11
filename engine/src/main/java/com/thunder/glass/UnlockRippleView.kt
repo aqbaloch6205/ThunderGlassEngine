@@ -30,7 +30,7 @@ internal class UnlockRippleView(
     private val origin: PointF,
     private val durationScale: Float,
     private val onFinished: (UnlockRippleView) -> Unit
-) : View(context), BackdropClient, Choreographer.FrameCallback {
+) : View(context), BackdropClient, Choreographer.FrameCallback, UnlockEffect {
 
     private val shader = RuntimeShader(WaterRippleShader.SOURCE)
     private val paint = Paint().apply { shader = this@UnlockRippleView.shader }
@@ -109,7 +109,7 @@ internal class UnlockRippleView(
         }
     }
 
-    fun finish() {
+    override fun finish() {
         if (finished) return
         finished = true
         Choreographer.getInstance().removeFrameCallback(this)
