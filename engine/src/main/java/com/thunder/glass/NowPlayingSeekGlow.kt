@@ -169,7 +169,7 @@ half4 over(half4 s, half4 b) { return s + b * (1.0 - s.a); }
 
 half4 main(float2 p) {
     float cy = res.y * 0.5;
-    float th = 2.0 * d;
+    float th = 1.8 * d;
     float x0 = th;
     float x1 = res.x - th;
     float hx = x0 + (x1 - x0) * prog;
@@ -184,17 +184,16 @@ half4 main(float2 p) {
     float dx = hx - p.x;
     float dy = abs(p.y - cy);
 
-    // flare: a crisp cone behind the head. Sharp edges (1 px anti-aliasing), full height at the head, a point far behind;
-    // brightest at the head and along the middle, fading toward the tip and the edges.
-    float L = 110.0 * d;
-    float H = 10.0 * d;
+    // flare, as ColorOS draws it: not a beam but the bar itself catching light. A soft sleeve of light hugs the played bar, thickest right
+    // at the head (where it stops square) and thinning to nothing about 55 dp back; brightest at the head, fading with distance.
+    float L = 56.0 * d;
+    float H = 6.5 * d;
     float u = clamp(dx / L, 0.0, 1.0);
-    float hh = H * (1.0 - u);
-    float cone = clamp(hh - dy + 0.5, 0.0, 1.0) * step(0.0, dx) * (1.0 - step(L, dx));
-    float mid = 0.45 + 0.55 * (1.0 - clamp(dy / max(hh, 0.001), 0.0, 1.0));
-    float shimmer = 1.0 + 0.05 * sin(time * 2.2 + dx * 0.05) * alive;
-    float fl = cone * pow(1.0 - u, 1.35) * mid * 0.92 * shimmer * alive;
-    float3 fc = mix(acc, float3(1.0), 0.25);
+    float hh = max(H * pow(1.0 - u, 0.8), 0.6 * d);
+    float inside = clamp(dx + 0.5, 0.0, 1.0) * (1.0 - step(L, dx));
+    float prof = exp(-2.2 * (dy * dy) / (hh * hh));
+    float fl = inside * prof * pow(1.0 - u, 1.3) * 0.8 * alive * (1.0 + 0.02 * sin(time * 2.0 + dx * 0.05));
+    float3 fc = mix(acc, float3(1.0), 0.3);
     o = over(half4(half3(fc * fl), fl), o);
 
     // played bar: rounded at the start, a square cut at the head; faint at the start, white at the head
