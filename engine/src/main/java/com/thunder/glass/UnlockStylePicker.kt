@@ -202,10 +202,10 @@ internal class UnlockStylePicker private constructor(private val activity: Activ
     }
 
     /** A thin length slider (ms, steps of 50): the value is written when the finger lifts. */
-    private fun addSlider(cardView: LinearLayout, title: String, key: String, def: Float, min: Float, max: Float, primary: Int, top: Float) {
+    private fun addSlider(cardView: LinearLayout, title: String, key: String, def: Float, minMs: Float, maxMs: Float, primary: Int, top: Float) {
         val step = 50
-        val lo = (min / step).toInt()
-        val hi = (max / step).toInt()
+        val lo = (minMs / step).toInt()
+        val hi = (maxMs / step).toInt()
         val cur = (ModulePrefs.float(key, def) / step).toInt().coerceIn(lo, hi)
         val line = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
