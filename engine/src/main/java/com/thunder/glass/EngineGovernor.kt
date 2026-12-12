@@ -11,7 +11,7 @@ import com.thunder.glass.internal.GlassLog
  * Splitting a job over more threads ([EnginePool.split]) is the first answer to a busy thread. When a thread is still
  * above [HIGH_PEAK] (a job that cannot be split) or the main thread is dropping frames, the engine frame rate goes down one
  * step (60 -> 48 -> 40); after about two calm seconds it goes up a step again. Idle for 3 s = back to the full rate.
- * Switch off with `thunder_glass_engine_adaptive 0`.
+ * Off by default (a fixed rate feels smoother); switch on with `thunder_glass_engine_adaptive 1`.
  */
 internal object EngineGovernor {
 

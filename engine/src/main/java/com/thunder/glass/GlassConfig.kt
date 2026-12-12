@@ -105,7 +105,7 @@ object GlassConfig {
         private set
     var batterySaverAction = BatterySaverAction.ULTRA
         private set
-    var thermalAction = ThermalAction.SAVER
+    var thermalAction = ThermalAction.BALANCED
     var batterySaverBackground = BatterySaverBackground.SEMI_TRANSPARENT
         private set
     var switchTint = PrefKeys.DEFAULT_SWITCH_TINT / 100f
@@ -377,8 +377,8 @@ object GlassConfig {
         batterySaverAction = ModulePrefs.float(PrefKeys.BATTERY_SAVER_ACTION, BatterySaverAction.ULTRA.code.toFloat()).toInt()
             .let { code -> BatterySaverAction.entries.firstOrNull { it.code == code } } ?: BatterySaverAction.ULTRA
         thermalAction = ThermalAction.entries.getOrNull(
-            ModulePrefs.float(PrefKeys.THERMAL_ACTION, ThermalAction.SAVER.ordinal.toFloat()).toInt()
-        ) ?: ThermalAction.SAVER
+            ModulePrefs.float(PrefKeys.THERMAL_ACTION, ThermalAction.BALANCED.ordinal.toFloat()).toInt()
+        ) ?: ThermalAction.BALANCED
         batterySaverBackground = BatterySaverBackground.entries.getOrNull(
             ModulePrefs.float(PrefKeys.BATTERY_SAVER_BACKGROUND, BatterySaverBackground.SEMI_TRANSPARENT.ordinal.toFloat()).toInt()
         ) ?: BatterySaverBackground.SEMI_TRANSPARENT

@@ -113,7 +113,7 @@ object CapturePacing {
         var fps = EngineFps.lower(EngineFps.configured(), GlassConfig.captureFps)
         saver.mode?.let { fps = EngineFps.lower(fps, it.maxFps) }
         thermal.mode?.let { fps = EngineFps.lower(fps, it.maxFps) }
-        EngineGovernor.enabled = ModulePrefs.boolean(PrefKeys.ENGINE_ADAPTIVE, true)
+        EngineGovernor.enabled = ModulePrefs.boolean(PrefKeys.ENGINE_ADAPTIVE, false)
         EngineFps.limit(fps)
         BackdropCapture.maxFps = EngineFps.effective
         val paused = saver == BatterySaverAction.PAUSE || thermal == ThermalAction.PAUSE
