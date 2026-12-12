@@ -109,10 +109,13 @@ object CapturePacing {
     private fun apply() {
         val saver = if (powerSave) GlassConfig.batterySaverAction else BatterySaverAction.NONE
         val thermal = if (hot) GlassConfig.thermalAction else ThermalAction.NONE
-        var fps = GlassConfig.captureFps
-        saver.mode?.let { fps = capped(fps, it.maxFps) }
-        thermal.mode?.let { fps = capped(fps, it.maxFps) }
-        BackdropCapture.maxFps = fps
+        // engine rate (default 30) first, then the performance mode, battery saver and thermal limits can only lower it
+        var fps = EngineFps.lower(EngineFps.configured(), GlassConfig.captureFps)
+        saver.mode?.let { fps = EngineFps.lower(fps, it.maxFps) }
+        thermal.mode?.let { fps = EngineFps.lower(fps, it.maxFps) }
+        EngineGovernor.enabled = ModulePrefs.boolean(PrefKeys.ENGINE_ADAPTIVE, true)
+        EngineFps.limit(fps)
+        BackdropCapture.maxFps = EngineFps.effective
         val paused = saver == BatterySaverAction.PAUSE || thermal == ThermalAction.PAUSE
         if (GlassConfig.powerPaused != paused) {
             GlassConfig.powerPaused = paused
@@ -128,6 +131,4 @@ object CapturePacing {
         batteryHot = next
         apply()
     }
-
-    private fun capped(current: Int, limit: Int): Int = if (current == 0 || limit < current) limit else current
 }

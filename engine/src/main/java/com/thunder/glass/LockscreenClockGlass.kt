@@ -24,7 +24,6 @@ import com.thunder.glass.internal.call
 import com.thunder.glass.internal.callStatic
 import com.thunder.glass.internal.field
 import java.util.WeakHashMap
-import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 object LockscreenClockGlass {
@@ -37,7 +36,6 @@ object LockscreenClockGlass {
     private val FACE_METHODS = listOf("getSmallClock", "getLargeClock")
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
     private val faces = WeakHashMap<View, ClockFace>()
     private val found = ArrayList<View>()
 
@@ -274,7 +272,7 @@ object LockscreenClockGlass {
         resetWallpaper()
         requested = request
         val current = generation
-        task = worker.submit {
+        task = EnginePool.io(TAG_LOAD) {
             val image = Guard.run(TAG_LOAD, null) { ClockWallpaper.load(wallpapers, request) }
             mainHandler.post {
                 Guard.run(TAG_WALLPAPER, Unit) {

@@ -49,6 +49,8 @@ object BackdropCapture {
     @Volatile
     private var frameIntervalMs = (1000f / DEFAULT_REFRESH_RATE).toLong()
     private val blur = BackdropBlur()
+    private val blurLock = Any()
+    private val processing = AtomicBoolean(false)
 
     val isAvailable: Boolean
         get() = ScreenCaptureBridge.isAvailable && !Guard.isBroken(TAG)
@@ -91,7 +93,7 @@ object BackdropCapture {
             worker.postDelayed(::safeTick, delay)
         } else {
             running = false
-            Guard.run(TAG, Unit) { blur.release() }
+            Guard.run(TAG, Unit) { synchronized(blurLock) { blur.release() } }
         }
     }
 
@@ -115,14 +117,27 @@ object BackdropCapture {
     }
 
 
-    private fun safeProcessLatest() {
-        Guard.run(TAG, Unit) { processLatest() }
+    /**
+     * The blur runs on the engine's render lane, not on the capture thread: the capture loop keeps its rhythm while a
+     * frame is being blurred. One frame is processed at a time (the blur renderer is single-user); a newer capture replaces
+     * one still waiting, so a slow blur drops frames instead of building a queue.
+     */
+    private fun scheduleProcess() {
+        if (!processing.compareAndSet(false, true)) return
+        EnginePool.render(TAG) {
+            try {
+                while (latestCapture.get() != null && !Guard.isBroken(TAG)) processLatest()
+            } finally {
+                processing.set(false)
+            }
+            if (latestCapture.get() != null) scheduleProcess()
+        }
     }
 
     private fun processLatest() {
         val pending = latestCapture.getAndSet(null) ?: return
         val bitmap = pending.bitmap
-        val blurred = blur.blur(bitmap, pending.blurRadius * pending.scale)
+        val blurred = synchronized(blurLock) { blur.blur(bitmap, pending.blurRadius * pending.scale) }
         val screenRect = if (pending.fullDisplay) {
             Rect(
                 0,
@@ -225,7 +240,8 @@ object BackdropCapture {
                 return@capture
             }
             val pending = PendingCapture(bitmap, captureRect, captureScale, blurRadius, fullDisplay, startedAt, token, exclusive)
-            if (latestCapture.getAndSet(pending) == null) worker.post(::safeProcessLatest)
+            latestCapture.set(pending)
+            scheduleProcess()
         }
         if (!started) inFlight.set(false)
         return true

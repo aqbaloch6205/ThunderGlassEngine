@@ -68,6 +68,7 @@ object GlassEngine {
                 UnlockSettle.onPrefsChanged(key)
             }
             CapturePacing.start { refreshAll() }
+            GlassLog.i("engine threads: ${EnginePool.describe()}")
             WindowBlurState.start { blurListeners.forEach { Guard.run(TAG, Unit) { it.run() } } }
             GlassLog.i("engine started in ${android.app.Application.getProcessName()}")
         }

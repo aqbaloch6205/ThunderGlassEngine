@@ -51,7 +51,6 @@ internal object ThunderHomeCards {
 
     /** Liquid glass clocks on the workspace -> what was last reported to each (x,y,w,h,screen,wallpaper offset). */
     private val glassClocks = WeakHashMap<AppWidgetHostView, String>()
-    private val reporter = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     /** The live surfaces' layers: the glass backdrop capture leaves them out (a surface fed by another process inside a capture that runs
      *  every frame is what stalled the launcher). Read on the capture thread. */
@@ -177,7 +176,7 @@ internal object ThunderHomeCards {
 
     private fun reportMusicGlass(a: Activity, id: Int, on: Boolean) {
         val mgr = android.appwidget.AppWidgetManager.getInstance(a)
-        reporter.execute {
+        EnginePool.io("$TAG.report") {
             try { mgr.updateAppWidgetOptions(id, android.os.Bundle().apply { putBoolean("thunder_glass", on) }) } catch (t: Throwable) {
                 GlassLog.e("$TAG: music glass option for $id failed", t)
             }
@@ -213,7 +212,7 @@ internal object ThunderHomeCards {
             }
             val mgr = android.appwidget.AppWidgetManager.getInstance(a)
             // merged into the widget's options by the system, which sends the provider onAppWidgetOptionsChanged
-            reporter.execute { try { mgr.updateAppWidgetOptions(id, opts) } catch (t: Throwable) { GlassLog.e("$TAG: options for $id failed", t) } }
+            EnginePool.io("$TAG.report") { try { mgr.updateAppWidgetOptions(id, opts) } catch (t: Throwable) { GlassLog.e("$TAG: options for $id failed", t) } }
         }
     }
 
@@ -260,7 +259,7 @@ internal object ThunderHomeCards {
         c.w = w
         c.h = h
         val display = a.display?.displayId ?: 0
-        Thread {
+        EnginePool.io("$TAG.attach") {
             val pkg = SmartPage.attachCard(c.widgetId, token, display, w, h)
             main.post {
                 if (pkg == null) { GlassLog.i("$TAG: no card for widget ${c.widgetId}, the picture stays"); c.started = false; return@post }
@@ -273,7 +272,7 @@ internal object ThunderHomeCards {
                     GlassLog.e("$TAG: surface package failed", t)
                 }
             }
-        }.start()
+        }
     }
 
     /** The surface is behind the launcher window, so the card never gets touches itself: taps are passed on to the page app.

@@ -670,7 +670,7 @@ internal class HomeEditBar private constructor(
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = total.toLong()
             interpolator = LinearInterpolator()
-            addUpdateListener { renderShow(it.animatedFraction * total) }
+            addEngineUpdateListener { renderShow(it.animatedFraction * total) }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(a: Animator) {
                     driveScale = false
@@ -887,7 +887,7 @@ internal class HomeEditBar private constructor(
         val anim = ValueAnimator.ofFloat(0f, 1f)
         anim.duration = total.toLong()
         anim.interpolator = LinearInterpolator()
-        anim.addUpdateListener {
+        anim.addEngineUpdateListener {
             val ms = it.animatedFraction * total
             cells.forEachIndexed { i, c ->
                 if (show) {
@@ -995,7 +995,7 @@ internal class HomeEditBar private constructor(
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = total.toLong()
             interpolator = LinearInterpolator()
-            addUpdateListener {
+            addEngineUpdateListener {
                 val ms = it.animatedFraction * total
                 setBadgeP(bp0 * (1f - LEAVE.getInterpolation((ms / BADGE_OUT_MS).coerceIn(0f, 1f))))
                 val back = RECEDE_BACK.getInterpolation((ms / RECEDE_BACK_MS).coerceIn(0f, 1f))
@@ -1679,7 +1679,7 @@ internal class HomeEditBar private constructor(
         val a = ValueAnimator.ofFloat(0f, 1f)
         a.duration = total.toLong()
         a.interpolator = LinearInterpolator()
-        a.addUpdateListener {
+        a.addEngineUpdateListener {
             val ms = it.animatedFraction * total
             val t = (ms / main).coerceIn(0f, 1f)
             val e = IOS.getInterpolation(t)
@@ -2360,7 +2360,7 @@ internal class HomeEditBar private constructor(
         ValueAnimator.ofFloat(0f, 1f).apply {
             duration = FLIP_MS
             interpolator = IOS
-            addUpdateListener {
+            addEngineUpdateListener {
                 val k = 1f - it.animatedFraction
                 for (i in views.indices) views[i].translationX = bases[i] + offs[i] * k
             }

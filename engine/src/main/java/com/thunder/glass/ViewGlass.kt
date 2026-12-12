@@ -591,13 +591,17 @@ object ViewGlass : BackdropClient {
         requestFrame()
     }
 
+    private val requestGate = FrameGate()
+
     fun requestFrame() {
         if (framePosted) return
         framePosted = true
-        Choreographer.getInstance().postFrameCallback {
+        Choreographer.getInstance().postFrameCallback { nanos ->
             framePosted = false
-            dispatchFrame()
-            if (SystemClock.uptimeMillis() < framesUntil) requestFrame()
+            val last = SystemClock.uptimeMillis() >= framesUntil
+            // engine frame rate: skip the vsyncs between, but never the last frame of a burst
+            if (requestGate.pass(nanos) || last) dispatchFrame()
+            if (!last) requestFrame()
         }
     }
 

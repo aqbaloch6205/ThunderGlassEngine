@@ -6,6 +6,10 @@ object PrefKeys {
     const val ENABLED = "enabled"
     const val RESTART_TOKEN = "restart_token"
     const val PERFORMANCE_MODE = "performance_mode"
+    /** Engine frame rate for glass capture, unlock effects and AOD animation. Default 30; 0 = follow the display. */
+    const val ENGINE_FPS = "engine_fps"
+    /** 1 (default) = the engine shares heavy jobs over free threads and steps the frame rate down when it cannot keep up. */
+    const val ENGINE_ADAPTIVE = "engine_adaptive"
     const val BATTERY_SAVER_ACTION = "battery_saver_action"
     const val THERMAL_ACTION = "thermal_action"
     const val BATTERY_SAVER_BACKGROUND = "battery_saver_background"

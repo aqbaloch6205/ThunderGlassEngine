@@ -117,6 +117,24 @@ Stored in the launcher's own prefs (`thunder_glass_transition`, key `style`): 0 
 - `JankMonitor` (debug): `adb shell setprop debug.thunder.jank 1`, reopen the launcher, swipe; then `adb logcat -s ThunderGlass | grep jank`.
   Prints janky frames / total, worst frame and the layout / draw / sync / gpu split every 120 frames.
 
+## Engine threads and frame rate (`EnginePool.kt`, `EngineFps.kt`)
+
+One shared worker team for every mode (glass, edit mode, unlock, AOD, home cards), and one frame rate.
+
+- `EnginePool` render lane: cores - 1 threads (2..4), foreground priority. Backdrop blur and anything that feeds a frame.
+- `EnginePool` io lane: 2 threads, background priority. Settings writes (unlock settle), lock screen wallpaper decode, binder calls to the page app (home cards, widget options).
+- Every worker measures its own load (share of the last 0.5 s spent running tasks). One queue per lane, so a free worker always takes the next task.
+- `EnginePool.split(tag, count) { from, to -> }` is the load-aware split: it learns what the job costs and cuts it so no thread carries more than 45% of a frame, using only the workers that are free, and joins the slices in sync (waits at most 24 ms, returns false if a slice was late). A cheap job stays on the caller's thread. `parallel(...)` is the fixed split over all render threads. Both are for the layered AOD scenes.
+- `EngineGovernor`: every 0.5 s (only while the engine works, no timer) it looks at the busiest render thread and at late main-thread frames. If a thread stays above 80% (a job that cannot be split) or more than 25% of frames are late, the engine rate steps down 30 -> 24 -> 20 fps; after about 2 calm seconds it steps back up; idle 3 s = full rate. Logcat: `engine load: busiest thread 86%, late frames 12% -> 24 fps (step 1)`. Off with `thunder_glass_engine_adaptive 0`.
+- Every task runs inside `Guard`, so a failing task is logged and never kills a worker or SystemUI.
+- The backdrop capture loop keeps its own looper thread (it needs timed ticks); the blur it produces is now processed on the render lane, one frame at a time, newest capture wins.
+- Frame rate: `thunder_glass_engine_fps`, default **30**, `0` = follow the display. `CapturePacing` merges it with performance mode, battery saver and thermal limits (they can only lower it) and gives the result to `BackdropCapture.maxFps` and to `EngineFps`.
+- Capped at that rate: backdrop capture, unlock ripple and unlock styles (simulation + capture + redraw), glass redraw bursts (`ViewGlass.requestFrame`), AOD clock animations (the last frame of an animation always draws).
+- Edit mode and folders (`addEngineUpdateListener`, same rate): icon wiggle (the only loop that runs all the time in edit mode), edit bar show / hide, badges and page-card recede / enter, page slide-in, folder open / close springs, folder grid resize, folder dots, glass clock settle. First and last frame always run.
+- Not capped: anything the finger drives (icon drag, reorder tick, page swipe, scroll-follow effects) and the launcher's own animators (app open spring). Those stay at display rate so touch never feels late.
+- Main-thread view work (rotation, translation, alpha of many views) cannot move to another thread; the rate cap and the governor are what keep edit mode light.
+- Logcat: `adb logcat -s ThunderGlass` shows `engine threads: render x3, io x2, 30 fps` at start. Thread names are `ThunderEngine-render-N` / `ThunderEngine-io-N`.
+
 ## Edit mode icon wiggle
 `IconWiggle.kt`: while the edit bar is open the icons (BubbleTextView / FolderIcon, not widgets) of the current page and its neighbours wiggle
 (rotation only, ~1.7 degrees, alternating direction). Started / stopped from `HomeEditBar` (show / close). Tune: `AMPLITUDE`, `PERIOD_MS`.

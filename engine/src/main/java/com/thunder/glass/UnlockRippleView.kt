@@ -62,6 +62,8 @@ internal class UnlockRippleView(
     override val refreshRate: Float
         get() = display?.refreshRate ?: DEFAULT_REFRESH_RATE
 
+    private val gate = FrameGate()
+
     init {
         setWillNotDraw(false)
         shader.setInputShader(WaterRippleShader.BACKDROP, empty)
@@ -97,14 +99,17 @@ internal class UnlockRippleView(
                 finish()
                 return@run
             }
-            if (fieldReady) {
-                val rate = REFERENCE_MS / duration * GlassConfig.unlockRippleSpeed
-                surface.advance((frameTimeNanos - lastNanos) / NANOS, rate)
-                surface.upload()
+            // one simulation step + capture + redraw per engine frame (30 fps by default); the vsyncs in between only re-arm
+            if (gate.pass(frameTimeNanos)) {
+                if (fieldReady) {
+                    val rate = REFERENCE_MS / duration * GlassConfig.unlockRippleSpeed
+                    surface.advance((frameTimeNanos - lastNanos) / NANOS, rate)
+                    surface.upload()
+                }
+                lastNanos = frameTimeNanos
+                BackdropCapture.captureNow()
+                invalidate()
             }
-            lastNanos = frameTimeNanos
-            BackdropCapture.captureNow()
-            invalidate()
             Choreographer.getInstance().postFrameCallback(this)
         }
     }

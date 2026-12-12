@@ -534,7 +534,7 @@ object FolderMotion {
         var lastNs = 0L
         var startNs = 0L
         var cancelled = false
-        anim.addUpdateListener {
+        anim.addEngineUpdateListener {
             Guard.run(FRAME_TAG, Unit) {
                 if (!ready) {
                     ready = prepare()

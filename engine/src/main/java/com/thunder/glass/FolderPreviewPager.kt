@@ -285,7 +285,7 @@ internal object FolderPreviewPager {
         s.dotsAnim?.cancel()
         val a = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 1500L
-            addUpdateListener {
+            addEngineUpdateListener {
                 val t = it.animatedValue as Float
                 s.dots = when {
                     t < 0.1f -> t / 0.1f

@@ -409,6 +409,12 @@ internal class AodClockView(context: Context) : View(context) {
     private var prevMin = 0
     private var enterAnim: ValueAnimator? = null
     private var swapAnim: ValueAnimator? = null
+    private val gate = FrameGate()
+
+    /** Animation redraw at the engine frame rate (30 fps by default); the last frame of an animation always draws. */
+    private fun redraw(last: Boolean) {
+        if (last || gate.passNow()) invalidate()
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -435,7 +441,7 @@ internal class AodClockView(context: Context) : View(context) {
         limitAnim = ValueAnimator.ofFloat(limit, target).apply {
             duration = 320
             interpolator = DecelerateInterpolator(1.4f)
-            addUpdateListener { limit = it.animatedValue as Float; invalidate() }
+            addUpdateListener { limit = it.animatedValue as Float; redraw(it.animatedFraction >= 1f) }
             start()
         }
     }
@@ -479,7 +485,7 @@ internal class AodClockView(context: Context) : View(context) {
             addUpdateListener {
                 unlock = it.animatedValue as Float
                 onProgress(unlock)
-                invalidate()
+                redraw(it.animatedFraction >= 1f)
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 private var cancelled = false
@@ -504,7 +510,7 @@ internal class AodClockView(context: Context) : View(context) {
         enterAnim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = if (animated) 1100 else 650
             interpolator = DecelerateInterpolator(if (animated) 1.1f else 1.6f)
-            addUpdateListener { enter = it.animatedValue as Float; invalidate() }
+            addUpdateListener { enter = it.animatedValue as Float; redraw(it.animatedFraction >= 1f) }
             start()
         }
     }
@@ -513,7 +519,7 @@ internal class AodClockView(context: Context) : View(context) {
         enterAnim?.cancel()
         enterAnim = ValueAnimator.ofFloat(enter, 0f).apply {
             duration = 160
-            addUpdateListener { enter = it.animatedValue as Float; invalidate() }
+            addUpdateListener { enter = it.animatedValue as Float; redraw(it.animatedFraction >= 1f) }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(a: android.animation.Animator) { done() }
             })
@@ -551,7 +557,7 @@ internal class AodClockView(context: Context) : View(context) {
         swapAnim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = if (style >= AodClock.FIRST_ANIMATED) 700 else 320
             interpolator = DecelerateInterpolator(1.4f)
-            addUpdateListener { swap = it.animatedValue as Float; invalidate() }
+            addUpdateListener { swap = it.animatedValue as Float; redraw(it.animatedFraction >= 1f) }
             start()
         }
     }

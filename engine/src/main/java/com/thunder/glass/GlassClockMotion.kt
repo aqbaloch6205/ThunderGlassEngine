@@ -98,7 +98,7 @@ internal object GlassClockMotion {
         val va = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = DURATION
             startDelay = delay
-            addUpdateListener {
+            addEngineUpdateListener {
                 val t = it.animatedFraction
                 val e = ease.getInterpolation(t)
                 // damped liquid settle: overshoots a hair, wobbles once, rests

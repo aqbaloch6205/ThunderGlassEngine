@@ -27,7 +27,6 @@ object UnlockRipple {
     private val touch = PointF()
     private var startedAt = 0L
     private var settleSignaledAt = 0L
-    private val settleWriter by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
 
     /** KeyguardTransitionRepositoryImpl.emitTransition: pass step.from / step.to / step.transitionState as strings. */
     fun onKeyguardTransition(from: String, to: String, state: String) {
@@ -88,7 +87,7 @@ object UnlockRipple {
         ModulePrefs.init(context)
         if (ModulePrefs.int(PrefKeys.UNLOCK_SETTLE, UnlockSettle.DEFAULT) == UnlockSettle.OFF) return
         val tick = (System.currentTimeMillis() and 0x7fffffffL).toInt()
-        settleWriter.execute { Guard.run(TAG_SETTLE, Unit) { ModulePrefs.putInt(PrefKeys.UNLOCK_TICK, tick) } }
+        EnginePool.io(TAG_SETTLE) { ModulePrefs.putInt(PrefKeys.UNLOCK_TICK, tick) }
     }
 
     private fun origin(context: Context): PointF {

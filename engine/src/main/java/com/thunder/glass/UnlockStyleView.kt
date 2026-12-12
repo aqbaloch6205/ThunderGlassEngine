@@ -26,6 +26,7 @@ internal class UnlockStyleView(
     private var startNanos = 0L
     private var progress = 0f
     private var finished = false
+    private val gate = FrameGate()
 
     init {
         setWillNotDraw(false)
@@ -51,7 +52,7 @@ internal class UnlockStyleView(
                 finish()
                 return@run
             }
-            invalidate()
+            if (gate.pass(frameTimeNanos)) invalidate()
             Choreographer.getInstance().postFrameCallback(this)
         }
     }

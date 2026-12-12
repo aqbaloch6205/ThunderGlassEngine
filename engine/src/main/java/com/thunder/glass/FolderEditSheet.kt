@@ -345,7 +345,7 @@ internal class FolderEditSheet(
             val fromR = m.rows
             m.animator = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 260
-                addUpdateListener {
+                addEngineUpdateListener {
                     val t = it.animatedValue as Float
                     m.cols = fromC + (toCols - fromC) * t
                     m.rows = fromR + (toRows - fromR) * t

@@ -26,6 +26,7 @@ internal object IconWiggle {
     private const val RECOLLECT_MS = 250L // pages / icons can change (page swipe, drop), look again this often
 
     private var ws: ViewGroup? = null
+    private val gate = FrameGate()
     private var anim: ValueAnimator? = null
     private var startedAt = 0L
     private var collectedAt = 0L
@@ -49,6 +50,7 @@ internal object IconWiggle {
         ws = g
         startedAt = SystemClock.uptimeMillis()
         collectedAt = 0L
+        gate.reset()
         anim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 1000L
             interpolator = LinearInterpolator()
@@ -88,6 +90,8 @@ internal object IconWiggle {
 
     private fun tick() {
         val g = ws ?: return
+        // the wiggle is the only thing that runs forever in edit mode: engine frame rate (30 fps), every icon is touched once per frame
+        if (!gate.passNow()) return
         val now = SystemClock.uptimeMillis()
         if (now - collectedAt > RECOLLECT_MS) {
             collectedAt = now
