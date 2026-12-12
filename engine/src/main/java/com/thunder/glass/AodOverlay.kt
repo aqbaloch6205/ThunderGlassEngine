@@ -59,7 +59,7 @@ internal object AodOverlay {
                 (face.call("getView") as? View)?.let { clockViews += it }
                 (face.call("getLayout")?.call("getViews") as? Iterable<*>)?.filterIsInstance<View>()?.forEach { clockViews += it }
             }
-            if (stockHidden) setStock(false)
+            if (stockHidden) setStock(true) // a clock face added while AOD is showing must be hidden too
         }
     }
 
