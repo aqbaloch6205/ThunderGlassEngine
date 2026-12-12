@@ -212,10 +212,17 @@ while it fades out and the stock clock fades in (380 ms, `AodClockView.startUnlo
 - **Position**, Settings.System `thunder_aod_clock_position`: 1 Top (default, 12 % of the height, like the Styles preview), 0 System spot (centred in
   the stock clock's rectangle; when the stock clock is smaller, e.g. a small clock while notifications are shown, ours shrinks to fit so it
   does not run into them), 2 Centre. In Top / Centre the system's own date and icons stay where SystemUI puts them (below the stock clock's spot).
+- **Keeps clear of notifications (dynamic).** A `ViewTreeObserver` layout listener on the keyguard root re-measures, 60 ms debounced, every time the
+  layout changes (a notification of any app comes, goes or grows, the pulse opens). `AodOverlay.obstacleTop` finds the first thing below the clock
+  (notification rows in the `notification*stack/scroll*` view, the AOD notification icon row, a heads-up, the date / smartspace line); the clock keeps an
+  18 dp gap above it: it moves up first, shrinks (min 45 %) only when that is not enough, and glides there in 320 ms. Log: `aod fit` is silent, check by posting a notification.
+- **Animated styles** (`AodClockPainter.drawAnimated`): Roll (digits roll up one by one, only changed digits move), Bounce (digits pop in with an overshoot,
+  a changed digit pulses), Ring (a ring fills with the minute, sweeps in at the start), Sketch (outline traced stroke by stroke, a changed digit is traced again).
+  Entry 1.1 s, minute change 0.7 s, nothing runs between minutes (AOD stays cheap).
 - **Styles switches** `thunder_aod_show_date` / `_show_notifications` / `_show_battery` (default 1): on 0 the engine hides the system's own view by name
   (`date`, `notification`+`icon`, `battery`/`charging`) with `setTransitionAlpha(0)`. Best effort; the log line "aod hidden by Styles switches" lists what it hid.
 - Settings.System `thunder_aod_clock_style` (0 System = hands off, 1 Classic, 2 Stacked, 3 Thin, 4 Outline, 5 Mono, 6 Analog,
-  7 Thunder, 8 Words), `thunder_aod_clock_color` (0 White .. 6 Thunder gradient). Written by the Styles app, read live (no restart).
+  7 Thunder, 8 Words, **animated:** 9 Roll, 10 Bounce, 11 Ring, 12 Sketch), `thunder_aod_clock_color` (0 White .. 6 Thunder gradient). Written by the Styles app, read live (no restart).
 - `AodClockPainter.kt` is the same file as in the Styles app (previews), only the package line differs. Change one, change both.
 - Test: `adb shell settings put system thunder_aod_clock_style 7` with the always-on display on, then lock the phone.
 - Log tag `ThunderGlass`: "aod clock shown: style=N" and "aod stock clock hidden: View#id, ..." (the exact views that were hidden;

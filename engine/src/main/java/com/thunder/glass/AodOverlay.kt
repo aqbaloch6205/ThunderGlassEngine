@@ -12,6 +12,8 @@ import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import java.lang.ref.WeakReference
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import com.thunder.glass.internal.GlassLog
@@ -135,9 +137,11 @@ internal object AodOverlay {
         setStock(true) // first, so the spot below is measured from the clock views that were really hidden
         val region = region()
         val current = view
+        watch()
         if (current != null) {
             current.cancelUnlock()
             current.configure(style, colorNow(ctx), positionNow(ctx), region)
+            scheduleFit()
             return
         }
         val manager = ctx.getSystemService(WindowManager::class.java) ?: return
@@ -147,6 +151,7 @@ internal object AodOverlay {
         manager.addView(created, layoutParams())
         view = created
         created.enter()
+        scheduleFit()
         GlassLog.d("aod clock shown: style=$style position=${positionNow(ctx)}")
         GlassLog.d("aod stock clock hidden: " + clockHidden.joinToString { describe(it) }.ifEmpty { "(none found)" })
         if (extraHidden.isNotEmpty()) GlassLog.d("aod hidden by Styles switches: " + extraHidden.joinToString { describe(it) })
@@ -163,6 +168,7 @@ internal object AodOverlay {
         }
         if (!animated) {
             view = null
+            unwatch()
             stockAlpha = 1f
             setStock(false)
             current.cancelUnlock()
@@ -178,11 +184,83 @@ internal object AodOverlay {
         }) {
             Guard.run("$TAG.unlockEnd", Unit) {
                 if (view === current) view = null
+                unwatch()
                 stockAlpha = 1f
                 setStock(false)
             }
             removeView(current)
         }
+    }
+
+    // ---- keep clear of the notifications (dynamic) ----------------------------------------------------------------------
+
+    private var watchRoot: WeakReference<View>? = null
+    private var watchListener: ViewTreeObserver.OnGlobalLayoutListener? = null
+    private val fitRunnable = Runnable { refit() }
+
+    /** Re-measure whenever the keyguard layout changes (a notification from any app arrives, is removed, grows, the pulse opens ...). */
+    private fun watch() {
+        val root = clockViews.toList().firstOrNull { it.isAttachedToWindow }?.rootView ?: return
+        if (watchRoot?.get() === root) return
+        unwatch()
+        val l = ViewTreeObserver.OnGlobalLayoutListener { scheduleFit() }
+        if (root.viewTreeObserver.isAlive) root.viewTreeObserver.addOnGlobalLayoutListener(l)
+        watchRoot = WeakReference(root)
+        watchListener = l
+    }
+
+    private fun unwatch() {
+        val root = watchRoot?.get()
+        val l = watchListener
+        if (root != null && l != null && root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnGlobalLayoutListener(l)
+        watchRoot = null
+        watchListener = null
+        mainHandler.removeCallbacks(fitRunnable)
+    }
+
+    private fun scheduleFit() {
+        mainHandler.removeCallbacks(fitRunnable)
+        mainHandler.postDelayed(fitRunnable, 60L)
+    }
+
+    private fun refit() {
+        Guard.run("$TAG.fit", Unit) {
+            val v = view ?: return@run
+            val root = watchRoot?.get() ?: return@run
+            v.setLimit(obstacleTop(root, v.plannedTop()))
+        }
+    }
+
+    /**
+     * The y (screen) of the first thing below the clock that it must not run into: a notification row, the AOD notification icon row,
+     * a heads-up, the date / smartspace line. null = nothing there. Looks at the live view tree, so any app's notification counts.
+     */
+    private fun obstacleTop(root: View, clockTop: Float): Float? {
+        var best = Float.MAX_VALUE
+        val loc = IntArray(2)
+        val budget = intArrayOf(3000)
+        val minY = clockTop + 4f * root.resources.displayMetrics.density
+        fun consider(v: View) {
+            if (v.visibility != View.VISIBLE || v.height <= 0 || v.width <= 0 || v.alpha < 0.05f) return
+            if (v in clockHidden || v in extraHidden) return
+            v.getLocationOnScreen(loc)
+            val t = loc[1].toFloat()
+            if (t > minY && t < best) best = t
+        }
+        fun walk(v: View) {
+            if (budget[0]-- <= 0 || v.visibility != View.VISIBLE || v in clockHidden || v in extraHidden) return
+            val w = words(v)
+            when {
+                "headsup" in w || ("heads" in w && "up" in w) -> consider(v)
+                "notification" in w && ("icon" in w || "icons" in w) -> consider(v)
+                "date" in w || "smartspace" in w || "weather" in w -> consider(v)
+                "notification" in w && w.any { it.startsWith("stack") || it.startsWith("scroll") || it == "shelf" } ->
+                    if (v is ViewGroup) for (i in 0 until v.childCount) consider(v.getChildAt(i))
+                v is ViewGroup -> for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+        }
+        walk(root)
+        return if (best == Float.MAX_VALUE) null else best
     }
 
     private fun removeView(v: AodClockView) {
@@ -317,6 +395,10 @@ internal class AodClockView(context: Context) : View(context) {
     private var position = AodOverlay.POS_TOP
     /** Where the stock clock is right now (asked every frame while unlocking). */
     var live: (() -> RectF?)? = null
+    private val screenH = context.resources.displayMetrics.heightPixels.toFloat()
+    /** y (screen) of the first thing below the clock (notification, icons, date); screenH = nothing. Moves smoothly. */
+    private var limit = screenH
+    private var limitAnim: ValueAnimator? = null
     private var unlock = 0f
     private var unlockAnim: ValueAnimator? = null
     private var enter = 0f
@@ -344,6 +426,48 @@ internal class AodClockView(context: Context) : View(context) {
     }
 
     fun isLeaving(): Boolean = unlockAnim != null
+
+    /** [y] = top of the first thing below the clock, or null. The clock moves up / shrinks smoothly to keep a gap above it. */
+    fun setLimit(y: Float?) {
+        val target = (y ?: screenH).coerceAtMost(screenH)
+        if (Math.abs(target - limit) < 1f) return
+        limitAnim?.cancel()
+        limitAnim = ValueAnimator.ofFloat(limit, target).apply {
+            duration = 320
+            interpolator = DecelerateInterpolator(1.4f)
+            addUpdateListener { limit = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    /** Top of the clock for the chosen position, before the notification fit (used to look for things below it). */
+    fun plannedTop(): Float {
+        val h = height.toFloat().takeIf { it > 0f } ?: screenH
+        val w = width.toFloat().takeIf { it > 0f } ?: context.resources.displayMetrics.widthPixels.toFloat()
+        val ch = clockHeight(w, DateFormat.is24HourFormat(context))
+        return plan(h, ch)[0]
+    }
+
+    /** [top, scale] of the clock for the position setting. */
+    private fun plan(h: Float, ch: Float): FloatArray {
+        val r = region
+        var scale = 1f
+        val top = when (position) {
+            AodOverlay.POS_TOP -> h * 0.12f
+            AodOverlay.POS_CENTER -> (h - ch) / 2f - h * 0.06f
+            else -> when {
+                // follow the system: centred in the stock clock's spot; a smaller stock clock (small clock while notifications
+                // are shown) makes ours shrink to fit
+                r == null -> h * 0.14f
+                r.height() >= ch -> r.top + (r.height() - ch) / 2f
+                else -> {
+                    scale = (r.height() / ch).coerceIn(0.5f, 1f)
+                    r.top
+                }
+            }
+        }
+        return floatArrayOf(top, scale)
+    }
 
     /** Unlock glide: [onProgress] gets 0..1 every frame (the caller fades the stock clock in with it), [done] runs at the end. */
     fun startUnlock(ms: Long, onProgress: (Float) -> Unit, done: () -> Unit) {
@@ -376,9 +500,10 @@ internal class AodClockView(context: Context) : View(context) {
 
     fun enter() {
         enterAnim?.cancel()
+        val animated = style >= AodClock.FIRST_ANIMATED
         enterAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 650
-            interpolator = DecelerateInterpolator(1.6f)
+            duration = if (animated) 1100 else 650
+            interpolator = DecelerateInterpolator(if (animated) 1.1f else 1.6f)
             addUpdateListener { enter = it.animatedValue as Float; invalidate() }
             start()
         }
@@ -409,6 +534,7 @@ internal class AodClockView(context: Context) : View(context) {
         enterAnim?.cancel()
         swapAnim?.cancel()
         unlockAnim?.cancel()
+        limitAnim?.cancel()
         super.onDetachedFromWindow()
     }
 
@@ -423,7 +549,7 @@ internal class AodClockView(context: Context) : View(context) {
         shownMin = m
         swapAnim?.cancel()
         swapAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 320
+            duration = if (style >= AodClock.FIRST_ANIMATED) 700 else 320
             interpolator = DecelerateInterpolator(1.4f)
             addUpdateListener { swap = it.animatedValue as Float; invalidate() }
             start()
@@ -446,24 +572,25 @@ internal class AodClockView(context: Context) : View(context) {
         if (w <= 0f) return
         val is24 = DateFormat.is24HourFormat(context)
         val ch = clockHeight(w, is24)
-        var scale = 1f
+        val pl = plan(h, ch)
+        var top = pl[0]
+        var scale = pl[1]
 
-        // where the clock sits on AOD
-        val r = region
-        var top = when (position) {
-            AodOverlay.POS_TOP -> h * 0.12f
-            AodOverlay.POS_CENTER -> (h - ch) / 2f - h * 0.06f
-            else -> when {
-                // follow the system: centred in the stock clock's spot; if the stock clock is smaller (a small clock is shown
-                // when notifications are there) shrink ours to fit, so it never runs into the notifications below
-                r == null -> h * 0.14f
-                r.height() >= ch -> r.top + (r.height() - ch) / 2f
-                else -> {
-                    scale = (r.height() / ch).coerceIn(0.5f, 1f)
-                    r.top
+        // keep a gap above whatever sits below (notification of any app, icon row, date): move up first, shrink only if that is not enough
+        val lim = limit - 18f * density
+        if (top + ch * scale > lim) {
+            val minTop = h * 0.05f
+            val avail = lim - minTop
+            if (avail >= ch * 0.45f) {
+                if (ch * scale <= avail) {
+                    top = lim - ch * scale
+                } else {
+                    scale = (avail / ch).coerceIn(0.45f, scale)
+                    top = maxOf(minTop, lim - ch * scale)
                 }
             }
         }
+
         // burn-in: a few pixels of drift, different every minute
         val m = if (shownMin < 0) 0 else shownMin
         val dx = ((m * 5) % 7 - 3) * density * 1.5f
@@ -478,12 +605,26 @@ internal class AodClockView(context: Context) : View(context) {
                 top += (lockTop - top) * unlock
             }
         }
-        val alpha = enter * (1f - unlock)
-        if (alpha <= 0f) return
+        val fadeOut = 1f - unlock
+        if (enter * fadeOut <= 0f) return
 
+        if (style >= AodClock.FIRST_ANIMATED) {
+            // animated styles draw their own entry and minute motion
+            c.save()
+            c.translate(dx * fadeOut, 0f)
+            c.scale(scale, scale, w / 2f, top)
+            painter.drawAnimated(
+                c, w, top, style, color, shownHour.coerceAtLeast(0), m, prevHour, prevMin,
+                swap, enter, is24, fadeOut * minOf(1f, enter * 3f)
+            )
+            c.restore()
+            return
+        }
+
+        val alpha = enter * fadeOut
         val s = (0.94f + 0.06f * enter) * scale
         c.save()
-        c.translate(dx * (1f - unlock), (1f - enter) * 10f * density)
+        c.translate(dx * fadeOut, (1f - enter) * 10f * density)
         c.scale(s, s, w / 2f, top)
         if (swap < 1f && prevHour >= 0) {
             c.save()
