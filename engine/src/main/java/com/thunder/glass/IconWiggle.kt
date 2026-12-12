@@ -90,7 +90,7 @@ internal object IconWiggle {
 
     private fun tick() {
         val g = ws ?: return
-        // the wiggle is the only thing that runs forever in edit mode: engine frame rate (30 fps), every icon is touched once per frame
+        // the wiggle is the only thing that runs forever in edit mode: engine frame rate (60 fps), every icon is touched once per frame
         if (!gate.passNow()) return
         val now = SystemClock.uptimeMillis()
         if (now - collectedAt > RECOLLECT_MS) {

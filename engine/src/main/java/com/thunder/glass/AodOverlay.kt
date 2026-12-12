@@ -411,7 +411,7 @@ internal class AodClockView(context: Context) : View(context) {
     private var swapAnim: ValueAnimator? = null
     private val gate = FrameGate()
 
-    /** Animation redraw at the engine frame rate (30 fps by default); the last frame of an animation always draws. */
+    /** Animation redraw at the engine frame rate (60 fps by default); the last frame of an animation always draws. */
     private fun redraw(last: Boolean) {
         if (last || gate.passNow()) invalidate()
     }

@@ -10,7 +10,7 @@ import com.thunder.glass.internal.GlassLog
  *
  * Splitting a job over more threads ([EnginePool.split]) is the first answer to a busy thread. When a thread is still
  * above [HIGH_PEAK] (a job that cannot be split) or the main thread is dropping frames, the engine frame rate goes down one
- * step (30 -> 24 -> 20); after about two calm seconds it goes up a step again. Idle for 3 s = back to the full rate.
+ * step (60 -> 48 -> 40); after about two calm seconds it goes up a step again. Idle for 3 s = back to the full rate.
  * Switch off with `thunder_glass_engine_adaptive 0`.
  */
 internal object EngineGovernor {
@@ -20,7 +20,6 @@ internal object EngineGovernor {
 
     private const val EVAL_MS = 500L
     private const val HIGH_PEAK = 0.80f
-    private const val LOW_PEAK = 0.35f
     private const val LATE_HIGH = 0.25f
     private const val LATE_LOW = 0.08f
     private const val CALM_EVALS = 4
@@ -67,8 +66,10 @@ internal object EngineGovernor {
             step(0, peak)
             return
         }
-        val hot = peak > HIGH_PEAK || lateRatio > LATE_HIGH
-        val cool = peak < LOW_PEAK && lateRatio < LATE_LOW
+        // A busy worker alone is not lag: the blur thread also counts the time it waits for the GPU. Step down only
+        // when frames on screen are really late.
+        val hot = lateRatio > LATE_HIGH || (peak > HIGH_PEAK && lateRatio >= LATE_LOW)
+        val cool = lateRatio < LATE_LOW
         when {
             hot -> {
                 calm = 0

@@ -99,7 +99,7 @@ internal class UnlockRippleView(
                 finish()
                 return@run
             }
-            // one simulation step + capture + redraw per engine frame (30 fps by default); the vsyncs in between only re-arm
+            // one simulation step + capture + redraw per engine frame (60 fps by default); the vsyncs in between only re-arm
             if (gate.pass(frameTimeNanos)) {
                 if (fieldReady) {
                     val rate = REFERENCE_MS / duration * GlassConfig.unlockRippleSpeed
@@ -107,7 +107,8 @@ internal class UnlockRippleView(
                     surface.upload()
                 }
                 lastNanos = frameTimeNanos
-                BackdropCapture.captureNow()
+                // only until the first backdrop arrives; after that the capture loop feeds it at the glass rate
+                if (frame == null) BackdropCapture.captureNow()
                 invalidate()
             }
             Choreographer.getInstance().postFrameCallback(this)

@@ -28,6 +28,14 @@ object BackdropCapture {
     /** Poll interval while no glass is on screen (instead of waking up every frame to find nothing to capture). */
     private const val IDLE_POLL_MS = 100L
 
+    /**
+     * The blurred glass needs fewer frames than the UI (which stays at the engine rate): 30 fps, and 40 fps on a
+     * 90 Hz+ panel while the engine has no load step.
+     */
+    private const val GLASS_FPS = 30
+    private const val GLASS_FPS_CALM = 40
+    private const val FAST_PANEL_HZ = 89f
+
     /** Capture interval while an app animation runs. */
     private const val LAUNCH_INTERVAL_MS = 33L
 
@@ -109,7 +117,8 @@ object BackdropCapture {
             ScreenCaptureBridge.reset()
             inFlight.set(false)
         }
-        if (!inFlight.get() && !captureFor(snapshot)) return IDLE_POLL_MS
+        // a captured frame still waiting for the blur: another capture would only replace it (wasted work and heat)
+        if (!inFlight.get() && latestCapture.get() == null && !captureFor(snapshot)) return IDLE_POLL_MS
         // While an app opens / closes the launcher has the most to do (start the app, draw the zoom): the glass behind the
         // animation is refreshed at most every LAUNCH_INTERVAL_MS (~30 fps) so the capture does not compete with it.
         val interval = if (AppAnimationExclusion.isAnimating()) maxOf(frameIntervalMs, LAUNCH_INTERVAL_MS) else frameIntervalMs
@@ -188,7 +197,8 @@ object BackdropCapture {
         AppAnimationExclusion.collect(exclude)
         ThunderHomeCards.collectExcluded(exclude)
 
-        val cap = maxFps
+        val glassFps = if (refreshRate >= FAST_PANEL_HZ && EngineFps.pressure == 0) GLASS_FPS_CALM else GLASS_FPS
+        val cap = EngineFps.lower(maxFps, glassFps)
         if (cap > 0) refreshRate = if (refreshRate > 0f) minOf(refreshRate, cap.toFloat()) else cap.toFloat()
         if (refreshRate > 0f) {
             frameIntervalMs = (1000f / refreshRate).toLong().coerceAtLeast(MIN_FRAME_INTERVAL_MS)

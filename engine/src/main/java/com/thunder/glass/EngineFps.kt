@@ -3,12 +3,12 @@ package com.thunder.glass
 /**
  * One frame rate for the whole engine: glass capture, unlock effects, glass redraws and AOD animations all read it.
  *
- * Default is [DEFAULT] (30 fps). Change it with `settings put system thunder_glass_engine_fps <n>`;
+ * Default is [DEFAULT] (60 fps). Change it with `settings put system thunder_glass_engine_fps <n>`;
  * 0 = no engine cap (follow the display). Battery saver / thermal / performance mode can only lower it further.
  */
 internal object EngineFps {
 
-    const val DEFAULT = 30
+    const val DEFAULT = 60
     private const val MIN = 10
     private const val MAX = 240
 
@@ -30,7 +30,8 @@ internal object EngineFps {
     @Volatile
     private var base = DEFAULT
     private val STEP_SCALE = floatArrayOf(1f, 0.8f, 0.67f)
-    private const val FLOOR = 15
+    /** The load step never goes below this (a lower base, e.g. battery saver 30, stays as it is). */
+    private const val FLOOR = 40
 
     /** What the user asked for (before power / thermal limits). */
     fun configured(): Int {
@@ -70,7 +71,7 @@ internal object EngineFps {
 
 /**
  * Update listener for animations that touch many views or redraw something heavy: it runs at the engine frame rate
- * (30 fps by default). The first and the last frame always run, so the end state is exact. Only for listeners that
+ * (60 fps by default). The first and the last frame always run, so the end state is exact. Only for listeners that
  * set absolute values from the animated fraction / value (not ones that add up deltas).
  */
 internal fun android.animation.ValueAnimator.addEngineUpdateListener(block: (android.animation.ValueAnimator) -> Unit) {
@@ -85,6 +86,7 @@ internal fun android.animation.ValueAnimator.addEngineUpdateListener(block: (and
 internal class FrameGate {
 
     private var last = Long.MIN_VALUE
+    private var due = 0L
 
     fun pass(nowNanos: Long): Boolean {
         val interval = EngineFps.intervalNanos
@@ -93,11 +95,13 @@ internal class FrameGate {
             return true
         }
         val first = last == Long.MIN_VALUE
+        if (!first && nowNanos < due - TOLERANCE) return false
         val gap = if (first) 0L else nowNanos - last
-        if (!first && gap < interval - TOLERANCE) return false
+        val behind = if (first) 0L else nowNanos - due
         last = nowNanos
-        // a gap of more than 1.6 frames inside a running animation = the main thread missed a vsync
-        EngineGovernor.frame(gap > interval * 8 / 5 && gap < IDLE_NANOS)
+        // keep the schedule (not "now + interval"), so 40 / 48 fps on a 60 Hz panel do not collapse to 30
+        due = if (first || behind > interval) nowNanos + interval else due + interval
+        EngineGovernor.frame(behind > LATE_NANOS && gap < IDLE_NANOS)
         return true
     }
 
@@ -108,8 +112,10 @@ internal class FrameGate {
     }
 
     private companion object {
-        /** A 30 fps loop on a 60 Hz panel must pass every second vsync even when the clock jitters by a millisecond or two. */
+        /** Vsync clock jitter of a millisecond or two must not skip a frame. */
         const val TOLERANCE = 3_000_000L
+        /** This far behind schedule = the main thread missed a vsync. */
+        const val LATE_NANOS = 12_000_000L
         const val IDLE_NANOS = 250_000_000L
     }
 }
