@@ -202,10 +202,21 @@ The stock AOD stays (notifications, smartspace, brightness). When Styles has a T
 (`doze_always_on` = 1 and doze amount 1.0), the engine hides the stock clock faces with `View.setTransitionAlpha(0)` (no SystemUI
 animation uses it, so nothing fights it) and draws its own clock in a small overlay window (`TYPE_SECURE_SYSTEM_OVERLAY`, same as the
 unlock ripple) exactly where the stock clock is, so the icons below still line up. Entry fade + scale, a slide on every minute change,
-a few pixels of burn-in drift. Leaving AOD gives the stock clock back at once.
-- **No new smali.** It rides on the two hooks already in the hook map: `onDozeAmount` and `onClock`.
+a few pixels of burn-in drift. **Unlock glide**: when the doze amount falls below 0.99 the Thunder clock moves to where the stock lock screen clock is
+while it fades out and the stock clock fades in (380 ms, `AodClockView.startUnlock`); AOD coming back mid-glide cancels it.
+- **Only the clock is hidden.** Date, weather / smartspace, notification icons, battery / charging text of the stock AOD stay. A view whose
+  class or id name has one of `date smartspace weather notification icon battery charging indication media fingerprint alarm` is never
+  hidden; a container that holds such a view is entered and only its clock parts are hidden (`AodOverlay.collect`).
+- Required smali hooks (all already in the hook map): `setDozeAmountInternal` -> `onDozeAmount`, `KeyguardClockViewBinder.addClockViews` and
+  `ClockEventController.setClock` -> `onClock`. Nothing else.
+- **Position**, Settings.System `thunder_aod_clock_position`: 1 Top (default, 12 % of the height, like the Styles preview), 0 System spot (centred in
+  the stock clock's rectangle; when the stock clock is smaller, e.g. a small clock while notifications are shown, ours shrinks to fit so it
+  does not run into them), 2 Centre. In Top / Centre the system's own date and icons stay where SystemUI puts them (below the stock clock's spot).
+- **Styles switches** `thunder_aod_show_date` / `_show_notifications` / `_show_battery` (default 1): on 0 the engine hides the system's own view by name
+  (`date`, `notification`+`icon`, `battery`/`charging`) with `setTransitionAlpha(0)`. Best effort; the log line "aod hidden by Styles switches" lists what it hid.
 - Settings.System `thunder_aod_clock_style` (0 System = hands off, 1 Classic, 2 Stacked, 3 Thin, 4 Outline, 5 Mono, 6 Analog,
   7 Thunder, 8 Words), `thunder_aod_clock_color` (0 White .. 6 Thunder gradient). Written by the Styles app, read live (no restart).
 - `AodClockPainter.kt` is the same file as in the Styles app (previews), only the package line differs. Change one, change both.
 - Test: `adb shell settings put system thunder_aod_clock_style 7` with the always-on display on, then lock the phone.
-- Log tag `ThunderGlass`: "aod clock shown: style=N". Failures are caught by `Guard` (never crash SystemUI).
+- Log tag `ThunderGlass`: "aod clock shown: style=N" and "aod stock clock hidden: View#id, ..." (the exact views that were hidden;
+  if the date or icons still vanish, that line says which view took them with it). Failures are caught by `Guard` (never crash SystemUI).

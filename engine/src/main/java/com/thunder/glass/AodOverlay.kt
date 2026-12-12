@@ -11,6 +11,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import com.thunder.glass.internal.GlassLog
@@ -30,6 +31,10 @@ import java.util.WeakHashMap
  * small overlay window on the same spot. Entry fade, minute change slide and a tiny burn-in shift are done here.
  * Style 0 ("System") never touches anything.
  *
+ * Only the clock is hidden. The date, weather / smartspace line, notification icons and battery text of the stock AOD stay
+ * (a view whose class or id name has date / smartspace / weather / notification / icon / battery / charging ... is never hidden;
+ * a container that holds one is entered and only its clock parts are hidden).
+ *
  * Hooks: only the two that already exist: `onDozeAmount` (StatusBarStateControllerImpl.setDozeAmountInternal) and
  * `onClock` (KeyguardClockViewBinder.addClockViews / ClockEventController.setClock). No new smali.
  *
@@ -43,13 +48,30 @@ internal object AodOverlay {
     private const val KEY_STYLE = "thunder_aod_clock_style"
     private const val KEY_COLOR = "thunder_aod_clock_color"
     private const val KEY_MASTER = "doze_always_on"
+    private const val KEY_POSITION = "thunder_aod_clock_position"
+    private const val KEY_DATE = "thunder_aod_show_date"
+    private const val KEY_NOTIFS = "thunder_aod_show_notifications"
+    private const val KEY_BATTERY = "thunder_aod_show_battery"
+    private const val UNLOCK_MS = 380L
+    const val POS_SYSTEM = 0
+    const val POS_TOP = 1
+    const val POS_CENTER = 2
     private const val SHOW_AT = 0.99f
     private val FACE_METHODS = listOf("getSmallClock", "getLargeClock")
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val clockViews: MutableSet<View> = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+    private val clockHidden: MutableSet<View> = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+    private val extraHidden: MutableSet<View> = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private var view: AodClockView? = null
     private var stockHidden = false
+    private var stockAlpha = 0f // transitionAlpha of the hidden stock views: 0 on AOD, rises to 1 while unlocking
+
+    /** Words (CamelCase / snake_case parts of a class or id name) that mark a view as "not the clock": it must stay visible. */
+    private val KEEP_WORDS = setOf(
+        "date", "smartspace", "weather", "notification", "notifications", "icon", "icons", "battery", "charging",
+        "indication", "media", "fingerprint", "alarm", "ongoing", "statusbar"
+    )
 
     /** KeyguardClockViewBinder.addClockViews(clock) / ClockEventController.setClock(clock): first arg. */
     fun onClock(clock: Any) {
@@ -71,8 +93,13 @@ internal object AodOverlay {
     private fun update(amount: Float) {
         Guard.run("$TAG.update", Unit) {
             val ctx = HostApplication.get() ?: return@run
-            val style = if (amount >= SHOW_AT) styleNow(ctx) else AodClock.STOCK
-            if (style == AodClock.STOCK) dismiss() else present(ctx, style)
+            if (amount >= SHOW_AT) {
+                val style = styleNow(ctx)
+                if (style == AodClock.STOCK) dismiss(false) else present(ctx, style)
+            } else {
+                // AOD is going away (unlock / wake): glide into the lock screen instead of cutting
+                dismiss(true)
+            }
         }
     }
 
@@ -90,58 +117,176 @@ internal object AodOverlay {
         AodColors.DEFAULT
     }
 
+    /** 0 = follow the system's spot, 1 = top (like the Styles preview), 2 = centre. */
+    private fun positionNow(ctx: Context): Int = try {
+        Settings.System.getInt(ctx.contentResolver, KEY_POSITION, POS_TOP).coerceIn(0, 2)
+    } catch (_: Throwable) {
+        POS_TOP
+    }
+
+    private fun flagNow(ctx: Context, key: String): Boolean = try {
+        Settings.System.getInt(ctx.contentResolver, key, 1) == 1
+    } catch (_: Throwable) {
+        true
+    }
+
     private fun present(ctx: Context, style: Int) {
+        stockAlpha = 0f
+        setStock(true) // first, so the spot below is measured from the clock views that were really hidden
         val region = region()
         val current = view
         if (current != null) {
-            current.configure(style, colorNow(ctx), region)
-            setStock(true)
+            current.cancelUnlock()
+            current.configure(style, colorNow(ctx), positionNow(ctx), region)
             return
         }
         val manager = ctx.getSystemService(WindowManager::class.java) ?: return
         val created = AodClockView(ctx)
-        created.configure(style, colorNow(ctx), region)
+        created.live = { region() }
+        created.configure(style, colorNow(ctx), positionNow(ctx), region)
         manager.addView(created, layoutParams())
         view = created
-        setStock(true)
         created.enter()
-        GlassLog.d("aod clock shown: style=$style")
+        GlassLog.d("aod clock shown: style=$style position=${positionNow(ctx)}")
+        GlassLog.d("aod stock clock hidden: " + clockHidden.joinToString { describe(it) }.ifEmpty { "(none found)" })
+        if (extraHidden.isNotEmpty()) GlassLog.d("aod hidden by Styles switches: " + extraHidden.joinToString { describe(it) })
     }
 
-    private fun dismiss() {
+    /**
+     * [animated] false = remove at once (style switched to System, AOD turned off). true = the unlock glide: our clock moves to
+     * where the stock lock screen clock is and fades out while the stock clock fades in.
+     */
+    private fun dismiss(animated: Boolean) {
         val current = view ?: run {
             if (stockHidden) setStock(false)
             return
         }
-        view = null
-        setStock(false)
-        current.leave {
-            Guard.run("$TAG.remove", Unit) {
-                if (current.isAttachedToWindow) HostApplication.get()?.getSystemService(WindowManager::class.java)?.removeViewImmediate(current)
+        if (!animated) {
+            view = null
+            stockAlpha = 1f
+            setStock(false)
+            current.cancelUnlock()
+            current.leave { removeView(current) }
+            return
+        }
+        if (current.isLeaving()) return
+        current.startUnlock(UNLOCK_MS, { t ->
+            Guard.run("$TAG.unlock", Unit) {
+                stockAlpha = t
+                applyStockAlpha()
             }
+        }) {
+            Guard.run("$TAG.unlockEnd", Unit) {
+                if (view === current) view = null
+                stockAlpha = 1f
+                setStock(false)
+            }
+            removeView(current)
         }
     }
 
-    /** true = hide the stock clock faces, false = give them back. */
+    private fun removeView(v: AodClockView) {
+        Guard.run("$TAG.remove", Unit) {
+            if (v.isAttachedToWindow) HostApplication.get()?.getSystemService(WindowManager::class.java)?.removeViewImmediate(v)
+        }
+    }
+
+    /**
+     * true = hide the stock clock, false = give it back.
+     * Only the clock itself is hidden: a clock face can sit in a container that also holds the date, the weather / smartspace line,
+     * the notification icons or the battery text, and those must stay. So we walk down from every remembered face and hide the
+     * biggest subtrees that hold nothing from [KEEP_WORDS] (see [collect]).
+     * Also hides the stock date / notification icons / battery text when the matching switch in Styles is off.
+     */
     private fun setStock(hide: Boolean) {
         stockHidden = hide
-        val a = if (hide) 0f else 1f
-        clockViews.toList().forEach { it.call("setTransitionAlpha", a) }
+        val clock = ArrayList<View>()
+        val extra = ArrayList<View>()
+        if (hide) {
+            clockViews.toList().forEach { collect(it, clock) }
+            val ctx = HostApplication.get()
+            val root = clockViews.toList().firstOrNull { it.isAttachedToWindow }?.rootView
+            if (ctx != null && root != null) {
+                if (!flagNow(ctx, KEY_DATE)) findAll(root, extra) { w -> "date" in w }
+                if (!flagNow(ctx, KEY_NOTIFS)) findAll(root, extra) { w -> "notification" in w && ("icon" in w || "icons" in w) }
+                if (!flagNow(ctx, KEY_BATTERY)) findAll(root, extra) { w -> "battery" in w || "charging" in w }
+            }
+        }
+        val all = HashSet<View>(clock).also { it.addAll(extra) }
+        (clockHidden + extraHidden).filter { it !in all }.forEach { it.call("setTransitionAlpha", 1f) }
+        clockHidden.clear()
+        clockHidden.addAll(clock)
+        extraHidden.clear()
+        extraHidden.addAll(extra)
+        applyStockAlpha()
     }
 
-    /** Where the stock clock is on screen right now (our clock sits in the same spot, so the icons below still line up). */
-    private fun region(): RectF? {
-        var best: View? = null
-        var area = 0
-        for (v in clockViews) {
-            if (!v.isAttachedToWindow || !v.isShown || v.width <= 0 || v.height <= 0) continue
-            val a = v.width * v.height
-            if (a > area) { area = a; best = v }
+    /** The clock parts follow [stockAlpha] (0 on AOD, up to 1 while unlocking); views hidden by a Styles switch stay hidden until AOD ends. */
+    private fun applyStockAlpha() {
+        if (!stockHidden) return
+        clockHidden.toList().forEach { it.call("setTransitionAlpha", stockAlpha) }
+        extraHidden.toList().forEach { it.call("setTransitionAlpha", if (stockAlpha >= 1f) 1f else 0f) }
+    }
+
+    /** Depth first search below [v] for views whose name words match [match]; a match is not searched further. */
+    private fun findAll(v: View, out: MutableList<View>, budget: IntArray = intArrayOf(3000), match: (List<String>) -> Boolean) {
+        if (budget[0]-- <= 0) return
+        if (match(words(v))) {
+            out += v
+            return
         }
-        val b = best ?: return null
+        if (v is ViewGroup) for (i in 0 until v.childCount) findAll(v.getChildAt(i), out, budget, match)
+    }
+
+    private fun words(v: View): List<String> {
+        val names = ArrayList<String>(2)
+        names += v.javaClass.simpleName
+        if (v.id != View.NO_ID) {
+            try { names += v.resources.getResourceEntryName(v.id) } catch (_: Throwable) { }
+        }
+        return names.flatMap { n ->
+            n.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").split(Regex("[^A-Za-z0-9]+")).filter { it.isNotEmpty() }.map { it.lowercase() }
+        }
+    }
+
+    private fun isKeep(v: View): Boolean = words(v).any { it in KEEP_WORDS }
+
+    private fun holdsKeep(v: View): Boolean {
+        if (isKeep(v)) return true
+        if (v is ViewGroup) for (i in 0 until v.childCount) if (holdsKeep(v.getChildAt(i))) return true
+        return false
+    }
+
+    /** Adds to [out] the views to hide for [v]: [v] itself when nothing in it must stay, else the clock-only parts below it. */
+    private fun collect(v: View, out: MutableList<View>) {
+        if (isKeep(v)) return
+        if (!holdsKeep(v)) {
+            out += v
+            return
+        }
+        if (v is ViewGroup) for (i in 0 until v.childCount) collect(v.getChildAt(i), out)
+    }
+
+    private fun describe(v: View): String {
+        var id = "-"
+        if (v.id != View.NO_ID) {
+            id = try { v.resources.getResourceEntryName(v.id) } catch (_: Throwable) { "?" }
+        }
+        return "${v.javaClass.simpleName}#$id"
+    }
+
+    /** Where the stock clock is on screen right now (our clock sits in the same spot, so the date / icons below still line up). */
+    private fun region(): RectF? {
+        val src: Collection<View> = if (clockHidden.isNotEmpty()) clockHidden.toList() else clockViews.toList()
+        var out: RectF? = null
         val loc = IntArray(2)
-        b.getLocationOnScreen(loc)
-        return RectF(loc[0].toFloat(), loc[1].toFloat(), (loc[0] + b.width).toFloat(), (loc[1] + b.height).toFloat())
+        for (v in src) {
+            if (!v.isAttachedToWindow || !v.isShown || v.width <= 0 || v.height <= 0) continue
+            v.getLocationOnScreen(loc)
+            val r = RectF(loc[0].toFloat(), loc[1].toFloat(), (loc[0] + v.width).toFloat(), (loc[1] + v.height).toFloat())
+            out = out?.apply { union(r) } ?: r
+        }
+        return out
     }
 
     private fun layoutParams(): WindowManager.LayoutParams = WindowManager.LayoutParams(
@@ -169,6 +314,11 @@ internal class AodClockView(context: Context) : View(context) {
     private var style = AodClock.STOCK
     private var color = AodColors.DEFAULT
     private var region: RectF? = null
+    private var position = AodOverlay.POS_TOP
+    /** Where the stock clock is right now (asked every frame while unlocking). */
+    var live: (() -> RectF?)? = null
+    private var unlock = 0f
+    private var unlockAnim: ValueAnimator? = null
     private var enter = 0f
     private var swap = 1f
     private var shownHour = -1
@@ -185,10 +335,42 @@ internal class AodClockView(context: Context) : View(context) {
         }
     }
 
-    fun configure(style: Int, color: Int, region: RectF?) {
+    fun configure(style: Int, color: Int, position: Int, region: RectF?) {
         this.style = style
         this.color = color
+        this.position = position
         this.region = region
+        invalidate()
+    }
+
+    fun isLeaving(): Boolean = unlockAnim != null
+
+    /** Unlock glide: [onProgress] gets 0..1 every frame (the caller fades the stock clock in with it), [done] runs at the end. */
+    fun startUnlock(ms: Long, onProgress: (Float) -> Unit, done: () -> Unit) {
+        enterAnim?.cancel()
+        unlockAnim?.cancel()
+        unlockAnim = ValueAnimator.ofFloat(unlock, 1f).apply {
+            duration = ms
+            interpolator = DecelerateInterpolator(1.3f)
+            addUpdateListener {
+                unlock = it.animatedValue as Float
+                onProgress(unlock)
+                invalidate()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(a: android.animation.Animator) { cancelled = true }
+                override fun onAnimationEnd(a: android.animation.Animator) { if (!cancelled) done() }
+            })
+            start()
+        }
+    }
+
+    /** AOD came back before the glide ended: forget it. */
+    fun cancelUnlock() {
+        unlockAnim?.cancel()
+        unlockAnim = null
+        unlock = 0f
         invalidate()
     }
 
@@ -226,6 +408,7 @@ internal class AodClockView(context: Context) : View(context) {
         removeCallbacks(tick)
         enterAnim?.cancel()
         swapAnim?.cancel()
+        unlockAnim?.cancel()
         super.onDetachedFromWindow()
     }
 
@@ -262,28 +445,55 @@ internal class AodClockView(context: Context) : View(context) {
         val h = height.toFloat()
         if (w <= 0f) return
         val is24 = DateFormat.is24HourFormat(context)
-        val r = region
         val ch = clockHeight(w, is24)
-        var top = if (r != null && r.height() > ch) r.top + (r.height() - ch) / 2f else h * 0.14f
+        var scale = 1f
+
+        // where the clock sits on AOD
+        val r = region
+        var top = when (position) {
+            AodOverlay.POS_TOP -> h * 0.12f
+            AodOverlay.POS_CENTER -> (h - ch) / 2f - h * 0.06f
+            else -> when {
+                // follow the system: centred in the stock clock's spot; if the stock clock is smaller (a small clock is shown
+                // when notifications are there) shrink ours to fit, so it never runs into the notifications below
+                r == null -> h * 0.14f
+                r.height() >= ch -> r.top + (r.height() - ch) / 2f
+                else -> {
+                    scale = (r.height() / ch).coerceIn(0.5f, 1f)
+                    r.top
+                }
+            }
+        }
         // burn-in: a few pixels of drift, different every minute
         val m = if (shownMin < 0) 0 else shownMin
         val dx = ((m * 5) % 7 - 3) * density * 1.5f
         val dy = ((m * 3) % 5 - 2) * density * 1.5f
         top += dy
 
-        val s = 0.94f + 0.06f * enter
+        // unlock glide: move to the stock lock screen clock's spot
+        if (unlock > 0f) {
+            val lr = live?.invoke()
+            if (lr != null) {
+                val lockTop = if (lr.height() > ch) lr.top + (lr.height() - ch) / 2f else lr.top
+                top += (lockTop - top) * unlock
+            }
+        }
+        val alpha = enter * (1f - unlock)
+        if (alpha <= 0f) return
+
+        val s = (0.94f + 0.06f * enter) * scale
         c.save()
-        c.translate(dx, (1f - enter) * 10f * density)
+        c.translate(dx * (1f - unlock), (1f - enter) * 10f * density)
         c.scale(s, s, w / 2f, top)
         if (swap < 1f && prevHour >= 0) {
             c.save()
             c.translate(0f, -8f * density * swap)
-            painter.draw(c, w, top, style, color, prevHour, prevMin, is24, enter * (1f - swap))
+            painter.draw(c, w, top, style, color, prevHour, prevMin, is24, alpha * (1f - swap))
             c.restore()
         }
         c.save()
         c.translate(0f, 8f * density * (1f - swap))
-        painter.draw(c, w, top, style, color, shownHour.coerceAtLeast(0), m, is24, enter * swap)
+        painter.draw(c, w, top, style, color, shownHour.coerceAtLeast(0), m, is24, alpha * swap)
         c.restore()
         c.restore()
     }
