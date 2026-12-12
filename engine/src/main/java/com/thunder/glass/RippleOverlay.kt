@@ -29,6 +29,7 @@ internal object RippleOverlay {
         val picked = ModulePrefs.int(PrefKeys.UNLOCK_STYLE, PrefKeys.DEFAULT_UNLOCK_STYLE).coerceIn(0, UnlockStyle.COUNT - 1)
         val style = UnlockStyle.resolve(picked)
         GlassLog.d("unlock ripple: picked=$picked style=$style")
+        if (style == UnlockStyle.OFF) return // "Off": no lock screen effect (the stock ripple stays muted, so nothing plays)
         val view: View = if (style == UnlockStyle.WATER) {
             UnlockRippleView(context, origin, durationScale) { finished -> remove(finished) }
         } else {

@@ -24,11 +24,12 @@ import kotlin.math.max
 
 /**
  * "Unlock settle": after an unlock the home screen settles into place (iOS / ColorOS feel).
- * Setting: `thunder_glass_unlock_settle` (0..6). It runs with any unlock style.
+ * Setting: `thunder_glass_unlock_settle` (0..11), length: `thunder_glass_unlock_settle_duration` (ms). It runs with any unlock style.
  *
  *   0 Off  1 Zoom (home comes from slightly bigger, iOS-like)  2 Rise (home grows out of the depth with a soft spring)
  *   3 Spring (icons pop in row by row)  4 Ripple (icons pop in as a wave from the fingerprint sensor)
  *   5 Float (icons float up from the dock to the top)  6 Random
+ *   7 Soft  8 Drop  9 Sweep  10 Burst  11 Twist (see [ORDER] for the order the picker shows them)
  *
  * How the launcher hears about the unlock (no new smali): SystemUI already gets onKeyguardGoingAway / the GONE
  * transition ([UnlockRipple]); it writes a changing number to `thunder_glass_unlock_tick`. The launcher's settings
@@ -46,21 +47,33 @@ internal object UnlockSettle {
     const val RIPPLE = 4
     const val FLOAT = 5
     const val RANDOM = 6
-    const val COUNT = 7
+    const val SOFT = 7     // premium: a very soft fade with a tiny settle
+    const val DROP = 8     // unique: icons drop in from above, row by row, with a bounce
+    const val SWEEP = 9    // unique: icons slide in from the left as a wave
+    const val BURST = 10   // unique: icons fly out from the middle of the screen
+    const val TWIST = 11   // unique: icons spin into place, diagonal wave
+    const val COUNT = 12
 
     /** Used until the user picks one. */
     const val DEFAULT = ZOOM
 
-    val NAMES = arrayOf("Off", "Zoom", "Rise", "Spring", "Ripple", "Float", "Random")
-    private val POOL = intArrayOf(ZOOM, RISE, SPRING, RIPPLE, FLOAT)
+    /** Indexed by id. */
+    val NAMES = arrayOf("Off", "Zoom", "Rise", "Spring", "Ripple", "Float", "Random", "Soft", "Drop", "Sweep", "Burst", "Twist")
+
+    /** The ids in the order the picker shows them. */
+    val ORDER = intArrayOf(OFF, ZOOM, RISE, SOFT, SPRING, RIPPLE, FLOAT, DROP, SWEEP, BURST, TWIST, RANDOM)
+    private val POOL = intArrayOf(ZOOM, RISE, SOFT, SPRING, RIPPLE, FLOAT, DROP, SWEEP, BURST, TWIST)
 
     fun randomStyle(except: Int): Int = POOL.filter { it != except }.random()
 
     fun resolve(value: Int): Int = when {
         value == RANDOM -> POOL.random()
-        value in 0 until RANDOM -> value
+        value in 0 until COUNT -> value
         else -> DEFAULT
     }
+
+    /** Styles that scale the whole home screen (page + dock + dots). */
+    fun usesPage(style: Int): Boolean = style == ZOOM || style == RISE || style == SOFT
 
     // ------------------------------------------------------------------ maths (shared with the previews)
 
@@ -69,6 +82,11 @@ internal object UnlockSettle {
     private const val ICON_MS = 540f
     private const val SPREAD_MS = 290f
     private const val FLOAT_DP = 46f
+    private const val DROP_DP = 44f
+    private const val SWEEP_DP = 30f
+    private const val BURST_X_DP = 90f
+    private const val BURST_Y_DP = 120f
+    private const val TWIST_DEG = 24f
 
     /** Strength used when the home screen was already on screen when the signal came (no alpha, smaller moves). */
     const val LATE_AMP = 0.35f
@@ -77,6 +95,8 @@ internal object UnlockSettle {
         @JvmField var scale = 1f
         @JvmField var alpha = 1f
         @JvmField var ty = 0f // dp
+        @JvmField var tx = 0f // dp
+        @JvmField var rot = 0f // degrees
     }
 
     /** Damped spring 0 -> 1 with a little overshoot; [k] damping, [w] frequency. */
@@ -97,27 +117,53 @@ internal object UnlockSettle {
         val s = when (style) {
             ZOOM -> 1.10f - 0.10f * spring(x, 7f, 6f)
             RISE -> 0.86f + 0.14f * spring(x, 6f, 8.5f)
+            SOFT -> 1.045f - 0.045f * easeOut(x)
             else -> 1f
         }
         return 1f - (1f - s) * amp
     }
 
-    /** One icon at [ms]; [order] 0..1 is its place in the stagger (see [order]). */
-    fun icon(style: Int, ms: Float, order: Float, amp: Float, out: Icon) {
+    /**
+     * One icon at [ms]; [order] 0..1 is its place in the stagger (see [order]); [nx], [ny] are its place on the screen
+     * from the middle (-1..1 each, used by Burst).
+     */
+    fun icon(style: Int, ms: Float, order: Float, amp: Float, nx: Float, ny: Float, out: Icon) {
         out.scale = 1f
         out.alpha = 1f
         out.ty = 0f
+        out.tx = 0f
+        out.rot = 0f
         when (style) {
             ZOOM, RISE -> out.alpha = easeOut(ms / (PAGE_MS * 0.45f))
-            SPRING, RIPPLE, FLOAT -> {
+            SOFT -> out.alpha = easeOut(ms / (PAGE_MS * 0.75f))
+            SPRING, RIPPLE, FLOAT, DROP, SWEEP, BURST, TWIST -> {
                 val x = ((ms - order * SPREAD_MS) / ICON_MS).coerceIn(0f, 1f)
                 out.alpha = easeOut(x / 0.4f)
                 when (style) {
                     SPRING -> out.scale = 0.55f + 0.45f * spring(x, 6.5f, 9f)
                     RIPPLE -> out.scale = 0.72f + 0.28f * spring(x, 6f, 10f)
-                    else -> {
+                    FLOAT -> {
                         out.ty = FLOAT_DP * (1f - spring(x, 7f, 7f))
                         out.scale = 0.94f + 0.06f * easeOut(x)
+                    }
+                    DROP -> {
+                        out.ty = -DROP_DP * (1f - spring(x, 5.5f, 10.5f))
+                        out.scale = 0.9f + 0.1f * easeOut(x)
+                    }
+                    SWEEP -> {
+                        out.tx = -SWEEP_DP * (1f - spring(x, 7f, 7f))
+                        out.scale = 0.86f + 0.14f * easeOut(x)
+                    }
+                    BURST -> {
+                        val s = spring(x, 6f, 9f)
+                        out.tx = -nx * BURST_X_DP * (1f - s)
+                        out.ty = -ny * BURST_Y_DP * (1f - s)
+                        out.scale = 0.35f + 0.65f * s
+                    }
+                    else -> { // TWIST
+                        val s = spring(x, 6f, 9.5f)
+                        out.rot = -TWIST_DEG * (1f - s)
+                        out.scale = 0.62f + 0.38f * s
                     }
                 }
             }
@@ -126,13 +172,18 @@ internal object UnlockSettle {
             out.alpha = 1f
             out.scale = 1f - (1f - out.scale) * amp
             out.ty *= amp
+            out.tx *= amp
+            out.rot *= amp
         }
     }
 
     /** Stagger place of an icon whose middle is at [cx], [cy] on a [w] x [h] screen. */
     fun order(style: Int, cx: Float, cy: Float, w: Float, h: Float): Float = when (style) {
-        SPRING -> (cy / h).coerceIn(0f, 1f) // top row first, the dock last
+        SPRING, DROP -> (cy / h).coerceIn(0f, 1f) // top row first, the dock last
         FLOAT -> (1f - cy / h).coerceIn(0f, 1f) // the dock first, the top row last
+        SWEEP -> (cx / w).coerceIn(0f, 1f) // left to right
+        TWIST -> ((cx / w + cy / h) / 2f).coerceIn(0f, 1f) // top-left to bottom-right
+        BURST -> (hypot(cx - w / 2f, cy - h / 2f) / hypot(w / 2f, h / 2f)).coerceIn(0f, 1f) // from the middle outwards
         RIPPLE -> {
             // from the fingerprint sensor / bottom middle outwards, like the lock screen ripple
             val ox = w / 2f
@@ -148,7 +199,7 @@ internal object UnlockSettle {
     private const val TAG = "UnlockSettle"
     private const val START_FALLBACK_MS = 600L
 
-    private class IconTarget(val view: View, val alpha: Float, val sx: Float, val sy: Float, val ty: Float, val order: Float)
+    private class IconTarget(val view: View, val alpha: Float, val sx: Float, val sy: Float, val ty: Float, val tx: Float, val rot: Float, val order: Float, val nx: Float, val ny: Float)
     private class PageTarget(val view: View, val px: Float, val py: Float)
 
     private val main = Handler(Looper.getMainLooper())
@@ -215,13 +266,16 @@ internal object UnlockSettle {
                 val v = c.getChildAt(i) ?: continue
                 if (v.visibility != View.VISIBLE || v.width == 0) continue
                 v.getLocationOnScreen(loc)
-                val o = order(style, loc[0] + v.width / 2f, loc[1] + v.height / 2f, sw, sh)
-                icons += IconTarget(v, v.alpha, v.scaleX, v.scaleY, v.translationY, o)
+                val cx = loc[0] + v.width / 2f
+                val cy = loc[1] + v.height / 2f
+                val o = order(style, cx, cy, sw, sh)
+                icons += IconTarget(v, v.alpha, v.scaleX, v.scaleY, v.translationY, v.translationX, v.rotation, o,
+                    ((cx - sw / 2f) / (sw / 2f)).coerceIn(-1f, 1f), ((cy - sh / 2f) / (sh / 2f)).coerceIn(-1f, 1f))
             }
         }
 
         val pages = ArrayList<PageTarget>()
-        if (style == ZOOM || style == RISE) {
+        if (usesPage(style)) {
             listOfNotNull(ws, hotseat, ws.call("getPageIndicator") as? View).forEach { v ->
                 if (v.animationMatrix != null) return@forEach // someone else (smart page) is using it
                 v.getLocationOnScreen(loc)
@@ -234,11 +288,13 @@ internal object UnlockSettle {
         val matrix = Matrix()
         fun frame(ms: Float) {
             for (t in icons) {
-                icon(style, ms, t.order, amp, ic)
+                icon(style, ms, t.order, amp, t.nx, t.ny, ic)
                 t.view.alpha = t.alpha * ic.alpha
                 t.view.scaleX = t.sx * ic.scale
                 t.view.scaleY = t.sy * ic.scale
                 t.view.translationY = t.ty + ic.ty * density
+                t.view.translationX = t.tx + ic.tx * density
+                t.view.rotation = t.rot + ic.rot
             }
             val s = pageScale(style, ms, amp)
             for (p in pages) {
@@ -252,6 +308,8 @@ internal object UnlockSettle {
                 t.view.scaleX = t.sx
                 t.view.scaleY = t.sy
                 t.view.translationY = t.ty
+                t.view.translationX = t.tx
+                t.view.rotation = t.rot
             }
             for (p in pages) p.view.animationMatrix = null
         }
@@ -259,7 +317,8 @@ internal object UnlockSettle {
         frame(0f)
 
         val anim = ValueAnimator.ofFloat(0f, 1f)
-        anim.duration = TOTAL_MS
+        // the whole animation is stretched / squeezed to the length picked in the Styles app (the maths stays in TOTAL_MS)
+        anim.duration = ModulePrefs.float(PrefKeys.UNLOCK_SETTLE_DURATION, PrefKeys.DEFAULT_UNLOCK_SETTLE_DURATION).toLong().coerceIn(300L, 3000L)
         anim.interpolator = LinearInterpolator()
         anim.addUpdateListener { Guard.run(TAG, Unit) { frame(it.animatedFraction * TOTAL_MS) } }
         anim.addListener(object : AnimatorListenerAdapter() {

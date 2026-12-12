@@ -173,17 +173,24 @@ an AGSL line (SeekGlowView) over it in the host's overlay, animated every frame 
 
 ## Unlock styles (Settings.System `thunder_glass_unlock_style`)
 0 Water ripple (default, refraction), 1 Aura (glow ring), 2 Aurora (ribbons rising), 3 Prism (RGB dispersion shockwave),
-4 Bloom (soft flash + glass ring + light sweep), 5 Edge (rainbow light around the screen border), 6 Random (new style each unlock).
-`unlock_ripple_duration`, `unlock_ripple_strength` and `unlock_ripple_speed` apply to every style.
-Edit bar -> **Unlock style** opens a sheet with a live preview of every style; tap = pick (writes the setting). Needs WRITE_SETTINGS for the launcher (a system app has it).
-Example: `settings put system thunder_glass_unlock_style 3`. Code: `UnlockStyle.kt` (ids + AGSL), `UnlockStyleView.kt`, `RippleOverlay.kt` (picks the view), `UnlockStylePicker.kt` (sheet).
+4 Bloom (soft flash + glass ring + light sweep), 5 Edge (rainbow light around the screen border), 6 Random (new style each unlock),
+7 **Off** (no lock screen effect, the stock ripple stays muted), 8 Halo (premium, one crisp ice-white ring), 9 Glint (premium,
+glass sheen with colour fringes), 10 Thunder (unique, flash + jagged electric rays), 11 Veil (premium, pastel curtain lifting
+up the screen), 12 Stardust (unique, twinkling sparkles in a wave), 13 Sonar (unique, echo rings + radar sweep).
+The ids are stored, so old values keep working; the picker shows them in `UnlockStyle.ORDER` (Off first, Random last).
+`unlock_ripple_duration` (ms, default 1400), `unlock_ripple_strength` and `unlock_ripple_speed` apply to every style except Off.
+Edit bar -> **Unlock style** opens a sheet with a live preview of every style and two length sliders; tap = pick (writes the setting). Needs WRITE_SETTINGS for the launcher (a system app has it).
+Example: `settings put system thunder_glass_unlock_style 10`. Code: `UnlockStyle.kt` (ids + AGSL), `UnlockStyleView.kt`, `RippleOverlay.kt` (picks the view), `UnlockStylePicker.kt` (sheet).
+`UnlockStyle.kt` / `UnlockSettle.kt` are copied into the Thunder Styles app (`UnlockKit.kt`): change both together.
 No extra smali: the styles use the same unlock hooks as the water ripple.
 
 ## Unlock settle (Settings.System `thunder_glass_unlock_settle`)
 After an unlock the home screen settles into place (iOS / ColorOS feel). Works together with any unlock style.
 0 Off, 1 Zoom (home comes from slightly bigger, iOS-like, default), 2 Rise (home grows out of the depth with a soft spring),
 3 Spring (icons pop in row by row), 4 Ripple (icons pop in as a wave from the fingerprint sensor), 5 Float (icons float up
-from the dock), 6 Random. Picked in the same **Unlock style** sheet, second row "Home after unlock".
+from the dock), 6 Random, 7 Soft (premium, soft fade + tiny zoom), 8 Drop (icons drop in from above and bounce), 9 Sweep (icons
+slide in left to right), 10 Burst (icons fly out from the middle), 11 Twist (icons spin into place). Picked in the same **Unlock style** sheet, second row "Home after unlock".
+`unlock_settle_duration` (ms, default 840, 300..3000) stretches the whole animation.
 Signal: SystemUI (`UnlockRipple`, on the existing keyguard hooks) writes a changing number to `thunder_glass_unlock_tick`;
 the launcher's settings observer sees it and animates the current page + dock (`UnlockSettle.kt`). The launcher remembers
 its workspace in `onWorkspaceBound` / `onWorkspaceScrolled`. Whole-home zoom uses `View.animationMatrix`, icons use

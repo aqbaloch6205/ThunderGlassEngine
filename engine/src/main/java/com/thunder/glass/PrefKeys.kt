@@ -86,6 +86,7 @@ object PrefKeys {
     const val UNLOCK_RIPPLE_SPEED = "unlock_ripple_speed"
     const val UNLOCK_STYLE = "unlock_style"
     const val UNLOCK_SETTLE = "unlock_settle"
+    const val UNLOCK_SETTLE_DURATION = "unlock_settle_duration"
     /** Written by SystemUI on every unlock (a changing number) so the launcher can play [UnlockSettle]. Not a user setting. */
     const val UNLOCK_TICK = "unlock_tick"
     const val CHARGING_RIPPLE = "charging_ripple"
@@ -204,4 +205,5 @@ object PrefKeys {
     const val DEFAULT_UNLOCK_RIPPLE_STRENGTH = 100f
     const val DEFAULT_UNLOCK_RIPPLE_SPEED = 100f
     const val DEFAULT_UNLOCK_STYLE = 0
+    const val DEFAULT_UNLOCK_SETTLE_DURATION = 840f
 }

@@ -113,7 +113,7 @@ internal class UnlockStylePicker private constructor(private val activity: Activ
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(2f) }
         )
 
-        val styleStrip = addStrip(cardView, GROUP_STYLE, UnlockStyle.COUNT, primary, 16f)
+        val styleStrip = addStrip(cardView, GROUP_STYLE, UnlockStyle.ORDER, primary, 16f)
 
         cardView.addView(
             TextView(activity).apply {
@@ -135,7 +135,10 @@ internal class UnlockStylePicker private constructor(private val activity: Activ
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(2f) }
         )
-        val settleStrip = addStrip(cardView, GROUP_SETTLE, UnlockSettle.COUNT, primary, 12f)
+        val settleStrip = addStrip(cardView, GROUP_SETTLE, UnlockSettle.ORDER, primary, 12f)
+
+        addSlider(cardView, "Lock screen effect length", PrefKeys.UNLOCK_RIPPLE_DURATION, PrefKeys.DEFAULT_UNLOCK_RIPPLE_DURATION, 500f, 3000f, primary, 18f)
+        addSlider(cardView, "Home settle length", PrefKeys.UNLOCK_SETTLE_DURATION, PrefKeys.DEFAULT_UNLOCK_SETTLE_DURATION, 300f, 2000f, primary, 6f)
 
         rootView.addView(
             cardView,
@@ -170,7 +173,7 @@ internal class UnlockStylePicker private constructor(private val activity: Activ
         return true
     }
 
-    private fun addStrip(cardView: LinearLayout, group: Int, count: Int, primary: Int, top: Float): HorizontalScrollView {
+    private fun addStrip(cardView: LinearLayout, group: Int, ids: IntArray, primary: Int, top: Float): HorizontalScrollView {
         val strip = HorizontalScrollView(activity).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -182,7 +185,7 @@ internal class UnlockStylePicker private constructor(private val activity: Activ
             clipChildren = false
             setPadding(dpi(18f), 0, dpi(18f), 0)
         }
-        for (i in 0 until count) {
+        for (i in ids) {
             val tile = buildTile(group, i, primary)
             tiles += tile
             row.addView(
@@ -196,6 +199,53 @@ internal class UnlockStylePicker private constructor(private val activity: Activ
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(top) }
         )
         return strip
+    }
+
+    /** A thin length slider (ms, steps of 50): the value is written when the finger lifts. */
+    private fun addSlider(cardView: LinearLayout, title: String, key: String, def: Float, min: Float, max: Float, primary: Int, top: Float) {
+        val step = 50
+        val lo = (min / step).toInt()
+        val hi = (max / step).toInt()
+        val cur = (ModulePrefs.float(key, def) / step).toInt().coerceIn(lo, hi)
+        val line = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpi(22f), 0, dpi(22f), 0)
+        }
+        val name = TextView(activity).apply {
+            text = title
+            setTextColor(primary)
+            alpha = 0.8f
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        }
+        val value = TextView(activity).apply {
+            setTextColor(primary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            gravity = Gravity.END
+        }
+        fun show(v: Int) { value.text = String.format(java.util.Locale.US, "%.2f s", v * step / 1000f) }
+        show(cur)
+        line.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        line.addView(value, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        cardView.addView(line, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(top) })
+        val blue = android.content.res.ColorStateList.valueOf(Color.rgb(66, 133, 244))
+        val bar = android.widget.SeekBar(activity).apply {
+            max = hi - lo
+            progress = cur - lo
+            progressTintList = blue
+            thumbTintList = blue
+            setPadding(dpi(22f), dpi(4f), dpi(22f), dpi(4f))
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar, p: Int, fromUser: Boolean) = show(p + lo)
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar) {}
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar) {
+                    if (!ModulePrefs.putInt(key, (sb.progress + lo) * step)) {
+                        Toast.makeText(activity, "Couldn't save the length", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
+        }
+        cardView.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun pickedOf(group: Int) = if (group == GROUP_STYLE) picked else pickedSettle
@@ -325,7 +375,7 @@ internal class UnlockStylePicker private constructor(private val activity: Activ
      * on every loop.
      */
     private inner class Preview(private val style: Int) : View(activity), Loop {
-        private val agsl: RuntimeShader? = if (style == UnlockStyle.WATER) null else RuntimeShader(UnlockStyleShader.SOURCE)
+        private val agsl: RuntimeShader? = if (style == UnlockStyle.WATER || style == UnlockStyle.OFF) null else RuntimeShader(UnlockStyleShader.SOURCE)
         private val paint = Paint().also { p -> agsl?.let { p.shader = it } }
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE }
         private val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.FILL }
@@ -388,7 +438,10 @@ internal class UnlockStylePicker private constructor(private val activity: Activ
             val ox = w / 2f
             val oy = h * 0.80f
             val eff = if (style == UnlockStyle.RANDOM) dyn else style
-            if (t < 1f) {
+            if (eff == UnlockStyle.OFF) {
+                // "Off": a still lock screen, the sensor dot crossed out
+                canvas.drawLine(ox - dp(8f), oy + dp(8f), ox + dp(8f), oy - dp(8f), sensor)
+            } else if (t < 1f) {
                 if (eff == UnlockStyle.WATER) {
                     drawWater(canvas, w, h, ox, oy)
                 } else {
@@ -512,16 +565,23 @@ internal class UnlockStylePicker private constructor(private val activity: Activ
                 val cx = pad + cell * (c + 0.5f)
                 val cy = if (r < 4) top + cell * 1.05f * (r + 0.5f) else dockY
                 if (moving) {
-                    UnlockSettle.icon(eff, t, UnlockSettle.order(eff, cx, cy, w, h), 1f, icon)
+                    UnlockSettle.icon(
+                        eff, t, UnlockSettle.order(eff, cx, cy, w, h), 1f,
+                        ((cx - w / 2f) / (w / 2f)).coerceIn(-1f, 1f), ((cy - h / 2f) / (h / 2f)).coerceIn(-1f, 1f), icon
+                    )
                 } else {
-                    icon.scale = 1f; icon.alpha = 1f; icon.ty = 0f
+                    icon.scale = 1f; icon.alpha = 1f; icon.ty = 0f; icon.tx = 0f; icon.rot = 0f
                 }
                 val half = size * icon.scale / 2f
+                val x = cx + icon.tx * density * SETTLE_PREVIEW_SCALE
                 val y = cy + icon.ty * density * SETTLE_PREVIEW_SCALE
                 val col = ICON_COLORS[(i * 7) % ICON_COLORS.size]
                 iconPaint.color = Color.argb((255f * icon.alpha).toInt(), Color.red(col), Color.green(col), Color.blue(col))
-                rect.set(cx - half, y - half, cx + half, y + half)
+                rect.set(x - half, y - half, x + half, y + half)
+                canvas.save()
+                canvas.rotate(icon.rot, x, y)
                 canvas.drawRoundRect(rect, corner * icon.scale, corner * icon.scale, iconPaint)
+                canvas.restore()
             }
             canvas.restore()
 
