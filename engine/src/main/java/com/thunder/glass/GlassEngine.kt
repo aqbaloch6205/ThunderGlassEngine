@@ -1082,7 +1082,10 @@ object GlassEngine {
 
     /** StatusBarStateControllerImpl.setDozeAmountInternal(float) (after) */
     @JvmStatic
-    fun onDozeAmount(amount: Float) = DozeTracker.onDozeAmount(amount)
+    fun onDozeAmount(amount: Float) {
+        DozeTracker.onDozeAmount(amount)
+        AodOverlay.onDozeAmount(amount) // Thunder always-on clock (does nothing unless a Thunder clock is picked in Styles)
+    }
 
     @JvmStatic
     fun isDozing(): Boolean = DozeTracker.isDozing
@@ -1166,7 +1169,10 @@ object GlassEngine {
 
     /** KeyguardClockViewBinder.addClockViews(clock) / ClockEventController.setClock(clock): first arg. */
     @JvmStatic
-    fun onClock(clock: Any) = LockscreenClockGlass.onClock(clock)
+    fun onClock(clock: Any) {
+        LockscreenClockGlass.onClock(clock)
+        AodOverlay.onClock(clock) // remembers the stock clock faces so the AOD clock can take their place
+    }
 
     /** Custom clock style root (ClockStyle.currentClockView) after addViews / updateClockView. */
     @JvmStatic

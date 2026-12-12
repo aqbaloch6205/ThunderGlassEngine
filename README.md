@@ -36,7 +36,7 @@ Example: `settings put system thunder_glass_tile_tint 40`. Default for `enabled`
 | `View.drawableHotspotChanged(x,y)` | `onHotspotChanged(view, x, y)` |
 | any View you want glass on | `attach(view, "surface")` or `attachUnderlay(...)`, `attachPress(view, "buttons")` |
 | Compose draw / custom `onDraw` | `drawRegion(view, canvas, surface, l, t, w, h, radii8)` |
-| `StatusBarStateControllerImpl.setDozeAmountInternal` | `onDozeAmount(float)` |
+| `StatusBarStateControllerImpl.setDozeAmountInternal` | `onDozeAmount(float)` (also drives the AOD clock overlay) |
 | `AndroidComposeView.dispatchTouchEvent` (before) | `onTouch(event)` |
 | `ViewRootImpl.setView` (before) | `onWindowAdded(view, layoutParams)` |
 | `RootDisplayAreaOrganizer.onDisplayAreaAppeared` (after) | `onDisplayAreaAppeared(this)` |
@@ -57,7 +57,7 @@ Example: `settings put system thunder_glass_tile_tint 40`. Default for `enabled`
 | `AuthRippleView.onDraw`, `LightRevealScrim.onDraw` | `if (mutesStockRipple()) return` |
 | `WiredChargingRippleController.startRipple` | `if (onWiredChargingRipple(this)) return` |
 | `WirelessChargingLayout.onLayout` (after) | `onWirelessChargingLayout(this)` |
-| `KeyguardClockViewBinder.addClockViews`, `ClockEventController.setClock` | `onClock(clock)` |
+| `KeyguardClockViewBinder.addClockViews`, `ClockEventController.setClock` | `onClock(clock)` (also feeds the AOD clock: it remembers the stock clock faces) |
 | custom clock style `addViews` / `updateClockView` | `onCustomClockView(currentClockView)` |
 | `ImageWallpaper$CanvasEngine.drawFrameOnCanvas` (after) | `onLockWallpaperFrame(this, bitmap)` |
 | `WallpaperService$Engine.setZoom` (after) | `onLockWallpaperZoom(this)` |
@@ -196,3 +196,16 @@ the launcher's settings observer sees it and animates the current page + dock (`
 its workspace in `onWorkspaceBound` / `onWorkspaceScrolled`. Whole-home zoom uses `View.animationMatrix`, icons use
 scale / alpha / translationY and are always put back at the end. No extra smali.
 Example: `settings put system thunder_glass_unlock_settle 3`.
+
+## Always-on display clock (`AodOverlay.kt`, `AodClockPainter.kt`)
+The stock AOD stays (notifications, smartspace, brightness). When Styles has a Thunder clock picked and the AOD is really on
+(`doze_always_on` = 1 and doze amount 1.0), the engine hides the stock clock faces with `View.setTransitionAlpha(0)` (no SystemUI
+animation uses it, so nothing fights it) and draws its own clock in a small overlay window (`TYPE_SECURE_SYSTEM_OVERLAY`, same as the
+unlock ripple) exactly where the stock clock is, so the icons below still line up. Entry fade + scale, a slide on every minute change,
+a few pixels of burn-in drift. Leaving AOD gives the stock clock back at once.
+- **No new smali.** It rides on the two hooks already in the hook map: `onDozeAmount` and `onClock`.
+- Settings.System `thunder_aod_clock_style` (0 System = hands off, 1 Classic, 2 Stacked, 3 Thin, 4 Outline, 5 Mono, 6 Analog,
+  7 Thunder, 8 Words), `thunder_aod_clock_color` (0 White .. 6 Thunder gradient). Written by the Styles app, read live (no restart).
+- `AodClockPainter.kt` is the same file as in the Styles app (previews), only the package line differs. Change one, change both.
+- Test: `adb shell settings put system thunder_aod_clock_style 7` with the always-on display on, then lock the phone.
+- Log tag `ThunderGlass`: "aod clock shown: style=N". Failures are caught by `Guard` (never crash SystemUI).
