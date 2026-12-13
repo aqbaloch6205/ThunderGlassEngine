@@ -36,7 +36,7 @@ Example: `settings put system thunder_glass_tile_tint 40`. Default for `enabled`
 | `View.drawableHotspotChanged(x,y)` | `onHotspotChanged(view, x, y)` |
 | any View you want glass on | `attach(view, "surface")` or `attachUnderlay(...)`, `attachPress(view, "buttons")` |
 | Compose draw / custom `onDraw` | `drawRegion(view, canvas, surface, l, t, w, h, radii8)` |
-| `StatusBarStateControllerImpl.setDozeAmountInternal` | `onDozeAmount(float)` (also drives the AOD clock overlay) |
+| `StatusBarStateControllerImpl.setDozeAmountInternal` | `onDozeAmount(float)` |
 | `AndroidComposeView.dispatchTouchEvent` (before) | `onTouch(event)` |
 | `ViewRootImpl.setView` (before) | `onWindowAdded(view, layoutParams)` |
 | `RootDisplayAreaOrganizer.onDisplayAreaAppeared` (after) | `onDisplayAreaAppeared(this)` |
@@ -57,7 +57,7 @@ Example: `settings put system thunder_glass_tile_tint 40`. Default for `enabled`
 | `AuthRippleView.onDraw`, `LightRevealScrim.onDraw` | `if (mutesStockRipple()) return` |
 | `WiredChargingRippleController.startRipple` | `if (onWiredChargingRipple(this)) return` |
 | `WirelessChargingLayout.onLayout` (after) | `onWirelessChargingLayout(this)` |
-| `KeyguardClockViewBinder.addClockViews`, `ClockEventController.setClock` | `onClock(clock)` (also feeds the AOD clock: it remembers the stock clock faces) |
+| `KeyguardClockViewBinder.addClockViews`, `ClockEventController.setClock` | `onClock(clock)` |
 | custom clock style `addViews` / `updateClockView` | `onCustomClockView(currentClockView)` |
 | `ImageWallpaper$CanvasEngine.drawFrameOnCanvas` (after) | `onLockWallpaperFrame(this, bitmap)` |
 | `WallpaperService$Engine.setZoom` (after) | `onLockWallpaperZoom(this)` |
@@ -119,7 +119,7 @@ Stored in the launcher's own prefs (`thunder_glass_transition`, key `style`): 0 
 
 ## Engine threads and frame rate (`EnginePool.kt`, `EngineFps.kt`)
 
-One shared worker team for every mode (glass, edit mode, unlock, AOD, home cards), and one frame rate.
+One shared worker team for every mode (glass, edit mode, unlock, home cards), and one frame rate.
 
 - `EnginePool` render lane: cores - 1 threads (2..4), foreground priority. Backdrop blur and anything that feeds a frame.
 - `EnginePool` io lane: 2 threads, background priority. Settings writes (unlock settle), lock screen wallpaper decode, binder calls to the page app (home cards, widget options).
@@ -130,7 +130,7 @@ One shared worker team for every mode (glass, edit mode, unlock, AOD, home cards
 - The backdrop capture loop keeps its own looper thread (it needs timed ticks); the blur it produces is now processed on the render lane, one frame at a time, newest capture wins.
 - Frame rate: `thunder_glass_engine_fps`, default **60**, `0` = follow the display. `CapturePacing` merges it with performance mode, battery saver and thermal limits (they can only lower it) and gives the result to `BackdropCapture.maxFps` and to `EngineFps`.
 - Glass capture + blur has its own lower cap: 30 fps (40 fps on a 90 Hz+ panel without a load step). The UI stays at the engine rate.
-- Capped at the engine rate: backdrop capture (also see above), unlock ripple and unlock styles (simulation + capture + redraw), glass redraw bursts (`ViewGlass.requestFrame`), AOD clock animations (the last frame of an animation always draws).
+- Capped at the engine rate: backdrop capture (also see above), unlock ripple and unlock styles (simulation + capture + redraw), glass redraw bursts (`ViewGlass.requestFrame`), clock animations (the last frame of an animation always draws).
 - Edit mode and folders (`addEngineUpdateListener`, same rate): icon wiggle (the only loop that runs all the time in edit mode), edit bar show / hide, badges and page-card recede / enter, page slide-in, folder open / close springs, folder grid resize, folder dots, glass clock settle. First and last frame always run.
 - Not capped: anything the finger drives (icon drag, reorder tick, page swipe, scroll-follow effects) and the launcher's own animators (app open spring). Those stay at display rate so touch never feels late.
 - Main-thread view work (rotation, translation, alpha of many views) cannot move to another thread; the rate cap and the governor are what keep edit mode light.
@@ -216,33 +216,6 @@ its workspace in `onWorkspaceBound` / `onWorkspaceScrolled`. Whole-home zoom use
 scale / alpha / translationY and are always put back at the end. No extra smali.
 Example: `settings put system thunder_glass_unlock_settle 3`.
 
-## Always-on display clock (`AodOverlay.kt`, `AodClockPainter.kt`)
-The stock AOD stays (notifications, smartspace, brightness). When Styles has a Thunder clock picked and the AOD is really on
-(`doze_always_on` = 1 and doze amount 1.0), the engine hides the stock clock faces with `View.setTransitionAlpha(0)` (no SystemUI
-animation uses it, so nothing fights it) and draws its own clock in a small overlay window (`TYPE_SECURE_SYSTEM_OVERLAY`, same as the
-unlock ripple) exactly where the stock clock is, so the icons below still line up. Entry fade + scale, a slide on every minute change,
-a few pixels of burn-in drift. **Unlock glide**: when the doze amount falls below 0.99 the Thunder clock moves to where the stock lock screen clock is
-while it fades out and the stock clock fades in (380 ms, `AodClockView.startUnlock`); AOD coming back mid-glide cancels it.
-- **Only the clock is hidden.** Date, weather / smartspace, notification icons, battery / charging text of the stock AOD stay. A view whose
-  class or id name has one of `date smartspace weather notification icon battery charging indication media fingerprint alarm` is never
-  hidden; a container that holds such a view is entered and only its clock parts are hidden (`AodOverlay.collect`).
-- Required smali hooks (all already in the hook map): `setDozeAmountInternal` -> `onDozeAmount`, `KeyguardClockViewBinder.addClockViews` and
-  `ClockEventController.setClock` -> `onClock`. Nothing else.
-- **Position**, Settings.System `thunder_aod_clock_position`: 1 Top (default, 12 % of the height, like the Styles preview), 0 System spot (centred in
-  the stock clock's rectangle; when the stock clock is smaller, e.g. a small clock while notifications are shown, ours shrinks to fit so it
-  does not run into them), 2 Centre. In Top / Centre the system's own date and icons stay where SystemUI puts them (below the stock clock's spot).
-- **Keeps clear of notifications (dynamic).** A `ViewTreeObserver` layout listener on the keyguard root re-measures, 60 ms debounced, every time the
-  layout changes (a notification of any app comes, goes or grows, the pulse opens). `AodOverlay.obstacleTop` finds the first thing below the clock
-  (notification rows in the `notification*stack/scroll*` view, the AOD notification icon row, a heads-up, the date / smartspace line); the clock keeps an
-  18 dp gap above it: it moves up first, shrinks (min 45 %) only when that is not enough, and glides there in 320 ms. Log: `aod fit` is silent, check by posting a notification.
-- **Animated styles** (`AodClockPainter.drawAnimated`): Roll (digits roll up one by one, only changed digits move), Bounce (digits pop in with an overshoot,
-  a changed digit pulses), Ring (a ring fills with the minute, sweeps in at the start), Sketch (outline traced stroke by stroke, a changed digit is traced again).
-  Entry 1.1 s, minute change 0.7 s, nothing runs between minutes (AOD stays cheap).
-- **Styles switches** `thunder_aod_show_date` / `_show_notifications` / `_show_battery` (default 1): on 0 the engine hides the system's own view by name
-  (`date`, `notification`+`icon`, `battery`/`charging`) with `setTransitionAlpha(0)`. Best effort; the log line "aod hidden by Styles switches" lists what it hid.
-- Settings.System `thunder_aod_clock_style` (0 System = hands off, 1 Classic, 2 Stacked, 3 Thin, 4 Outline, 5 Mono, 6 Analog,
-  7 Thunder, 8 Words, **animated:** 9 Roll, 10 Bounce, 11 Ring, 12 Sketch), `thunder_aod_clock_color` (0 White .. 6 Thunder gradient). Written by the Styles app, read live (no restart).
-- `AodClockPainter.kt` is the same file as in the Styles app (previews), only the package line differs. Change one, change both.
-- Test: `adb shell settings put system thunder_aod_clock_style 7` with the always-on display on, then lock the phone.
-- Log tag `ThunderGlass`: "aod clock shown: style=N" and "aod stock clock hidden: View#id, ..." (the exact views that were hidden;
-  if the date or icons still vanish, that line says which view took them with it). Failures are caught by `Guard` (never crash SystemUI).
+## Always-on display
+The AOD clock is no longer part of this engine: ThunderLockEngine draws it (lock to AOD morph). `onDozeAmount` still feeds `DozeTracker`,
+`onClock` still feeds the lock screen glass clock. The stock AOD is left alone here.

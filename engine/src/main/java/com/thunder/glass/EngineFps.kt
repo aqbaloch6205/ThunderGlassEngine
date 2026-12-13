@@ -1,7 +1,7 @@
 package com.thunder.glass
 
 /**
- * One frame rate for the whole engine: glass capture, unlock effects, glass redraws and AOD animations all read it.
+ * One frame rate for the whole engine: glass capture, unlock effects and glass redraws all read it.
  *
  * Default is [DEFAULT] (60 fps). Change it with `settings put system thunder_glass_engine_fps <n>`;
  * 0 = no engine cap (follow the display). Battery saver / thermal / performance mode can only lower it further.

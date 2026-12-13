@@ -1085,7 +1085,6 @@ object GlassEngine {
     @JvmStatic
     fun onDozeAmount(amount: Float) {
         DozeTracker.onDozeAmount(amount)
-        AodOverlay.onDozeAmount(amount) // Thunder always-on clock (does nothing unless a Thunder clock is picked in Styles)
     }
 
     @JvmStatic
@@ -1172,7 +1171,6 @@ object GlassEngine {
     @JvmStatic
     fun onClock(clock: Any) {
         LockscreenClockGlass.onClock(clock)
-        AodOverlay.onClock(clock) // remembers the stock clock faces so the AOD clock can take their place
     }
 
     /** Custom clock style root (ClockStyle.currentClockView) after addViews / updateClockView. */

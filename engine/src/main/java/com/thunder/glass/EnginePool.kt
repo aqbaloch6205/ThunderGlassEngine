@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.ceil
 
 /**
- * The engine's shared worker team. Every mode (glass backdrop, edit mode, unlock effects, AOD, home cards)
+ * The engine's shared worker team. Every mode (glass backdrop, edit mode, unlock effects, home cards)
  * sends its off-main-thread work here instead of making its own thread, so the load is spread over a few threads
  * and the main thread keeps only drawing and touch.
  *
